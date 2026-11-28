@@ -1,29 +1,68 @@
-﻿const STATUSES = new Set(['WORKING', 'SUCCESS', 'ERROR']);
-const STAGES = { 1: 'STATIC_AUDIT', 2: 'MARKET_MATCH', 3: 'SYNTHESIS' };
-const AGENTS = { 1: 'profiler', 2: 'market_hunter', 3: 'gap_analyst' };
+import { AGENT_BY_ID, LEGACY_DESKS } from './agents.js';
+
+const STATUSES = new Set(['WORKING', 'SUCCESS', 'ERROR']);
+const PRIORITIES = new Set(['security', 'tests', 'complexity', 'ci', 'stack', 'maintenance']);
+const PATH_STATUSES = new Set(['existing', 'create', 'not_applicable']);
+const RAW_SECRET = /(?:\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}|AIza[A-Za-z0-9_-]{30,}|(?:AKIA|ASIA)[A-Z0-9]{16})\b|-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY-----)/;
 const noop = () => {};
 
-function validatePayload(payload, index) {
+function validatePayload(payload, index, { agent, status, legacy } = {}) {
   const invalid = (field) => { throw new Error(`Event ${index + 1}: payload.${field} tidak valid.`); };
   const stringLists = [
     'benchmark_skills', 'detected_in_code', 'missing_market_skills', 'detected_dependencies',
     'detected_skills', 'strengths', 'observed_gaps', 'rule_based_strengths', 'rule_based_gaps',
+    'warnings', 'acceptance_criteria', 'stack',
   ];
   for (const field of stringLists) {
     if (payload[field] != null && (!Array.isArray(payload[field]) || payload[field].some(value => typeof value !== 'string'))) invalid(field);
   }
-  for (const field of ['repo_name', 'primary_language', 'snapshot_date', 'snapshot_kind', 'source', 'generation_mode', 'actionable_mission']) {
+  for (const field of ['repo_name', 'primary_language', 'snapshot_date', 'snapshot_kind', 'source', 'generation_mode', 'actionable_mission', 'scan_scope', 'license', 'filename', 'title', 'markdown', 'priority']) {
     if (payload[field] != null && typeof payload[field] !== 'string') invalid(field);
   }
-  for (const field of ['has_tests', 'has_ci', 'is_illustrative']) {
+  for (const field of ['has_tests', 'has_ci', 'is_illustrative', 'has_gitignore', 'history_scanned', 'tracked_files_only', 'scanned', 'gitignore_effectiveness_verified', 'license_verified', 'findings_truncated']) {
     if (payload[field] != null && typeof payload[field] !== 'boolean') invalid(field);
   }
   const numericFields = [
     'avg_ccn', 'p90_ccn', 'max_ccn', 'total_nloc', 'nloc', 'total_functions', 'functions_analyzed',
     'total_files_analyzed', 'files_analyzed', 'high_complexity_funcs', 'high_ccn_count', 'sample_size',
+    'scanned_files', 'skipped_files', 'total_findings',
   ];
   for (const field of numericFields) {
     if (payload[field] != null && (!Number.isFinite(payload[field]) || payload[field] < 0)) invalid(field);
+  }
+  if (payload.priority != null && !PRIORITIES.has(payload.priority)) invalid('priority');
+  if (payload.findings != null) {
+    if (!Array.isArray(payload.findings)) invalid('findings');
+    for (const finding of payload.findings) {
+      if (!finding || typeof finding !== 'object' || Array.isArray(finding)) invalid('findings');
+      for (const field of ['type', 'file', 'masked']) if (typeof finding[field] !== 'string' || !finding[field]) invalid(`findings.${field}`);
+      if (finding.masked !== '[REDACTED]') invalid('findings.masked');
+      if (!Number.isInteger(finding.line) || finding.line < 1) invalid('findings.line');
+      if (finding.severity != null && !['high', 'review'].includes(finding.severity)) invalid('findings.severity');
+      if (finding.file.startsWith('/') || finding.file.startsWith('\\') || finding.file.includes(':') || finding.file.split(/[\\/]/).includes('..') || /[\x00-\x1f]/.test(finding.file)) invalid('findings.file');
+    }
+  }
+  if (payload.steps != null) {
+    if (!Array.isArray(payload.steps)) invalid('steps');
+    for (const step of payload.steps) {
+      if (!step || typeof step !== 'object' || Array.isArray(step)) invalid('steps');
+      for (const field of ['title', 'instructions']) if (typeof step[field] !== 'string' || !step[field].trim()) invalid(`steps.${field}`);
+      if (!PATH_STATUSES.has(step.path_status)) invalid('steps.path_status');
+      if (step.path_status === 'not_applicable') {
+        // Python serializes manual actions as null; accept old empty-string demos too.
+        if (step.path !== null && step.path !== '') invalid('steps.path');
+      } else {
+        if (typeof step.path !== 'string' || !step.path.trim()) invalid('steps.path');
+        if (step.path.startsWith('/') || step.path.startsWith('\\') || step.path.includes(':') || step.path.split(/[\\/]/).includes('..') || /[\x00-\x1f]/.test(step.path)) invalid('steps.path');
+      }
+    }
+  }
+  if (!legacy && agent?.id === 'mission_architect' && status === 'SUCCESS') {
+    if (payload.filename !== 'MISSION_CHALLENGE.md') invalid('filename');
+    for (const field of ['title', 'markdown']) if (typeof payload[field] !== 'string' || !payload[field].trim()) invalid(field);
+    if (!PRIORITIES.has(payload.priority)) invalid('priority');
+    if (!Array.isArray(payload.steps) || payload.steps.length === 0) invalid('steps');
+    if (!Array.isArray(payload.acceptance_criteria) || payload.acceptance_criteria.length === 0 || payload.acceptance_criteria.some(value => typeof value !== 'string' || !value.trim())) invalid('acceptance_criteria');
   }
   if (payload.skill_demand != null) {
     const demand = payload.skill_demand;
@@ -46,21 +85,28 @@ export function normalizeEvent(input, index = 0) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new Error(`Event ${index + 1}: event harus berupa objek.`);
   }
-  const desk = Number(input.desk_id);
-  if (![1, 2, 3].includes(desk)) throw new Error(`Event ${index + 1}: desk_id harus 1, 2, atau 3.`);
+  const version = String(input.schema_version ?? '1.0');
+  if (!['1', '1.0', '2', '2.0'].includes(version)) throw new Error(`Event ${index + 1}: schema_version belum didukung.`);
+  const legacy = ['1', '1.0'].includes(version);
+  const sourceDesk = input.desk_id == null ? null : Number(input.desk_id);
+  if (sourceDesk != null && (!Number.isInteger(sourceDesk) || sourceDesk < 1 || sourceDesk > (legacy ? 3 : 5))) {
+    throw new Error(`Event ${index + 1}: desk_id tidak valid.`);
+  }
+  if (legacy && sourceDesk == null) throw new Error(`Event ${index + 1}: desk_id legacy diperlukan.`);
+  const identity = input.agent_id ?? (legacy ? LEGACY_DESKS[sourceDesk] : undefined);
+  const agent = typeof identity === 'string' ? AGENT_BY_ID[identity] : undefined;
+  if (!agent || (legacy && identity !== LEGACY_DESKS[sourceDesk])) throw new Error(`Event ${index + 1}: agent_id tidak sesuai kontrak.`);
   if (!STATUSES.has(input.status)) throw new Error(`Event ${index + 1}: status tidak dikenali.`);
   if (typeof input.bubble_text !== 'string') throw new Error(`Event ${index + 1}: bubble_text harus berupa teks.`);
   if (input.payload != null && (typeof input.payload !== 'object' || Array.isArray(input.payload))) {
     throw new Error(`Event ${index + 1}: payload harus berupa objek.`);
   }
-  if (input.agent_id != null && input.agent_id !== AGENTS[desk]) throw new Error(`Event ${index + 1}: agent_id tidak sesuai desk_id.`);
-  if (input.stage != null && input.stage !== STAGES[desk]) throw new Error(`Event ${index + 1}: stage tidak sesuai desk_id.`);
+  if (input.stage != null && input.stage !== agent.stage) throw new Error(`Event ${index + 1}: stage tidak sesuai agent_id.`);
   for (const field of ['run_id', 'repo']) {
     if (input[field] != null && (typeof input[field] !== 'string' || !input[field].trim())) throw new Error(`Event ${index + 1}: ${field} tidak valid.`);
   }
-  validatePayload(input.payload ?? {}, index);
-  const version = String(input.schema_version ?? '1.0');
-  if (!['1', '1.0'].includes(version)) throw new Error(`Event ${index + 1}: schema_version ${version} belum didukung.`);
+  validatePayload(input.payload ?? {}, index, { agent, status: input.status, legacy });
+  if (RAW_SECRET.test(JSON.stringify(input))) throw new Error(`Event ${index + 1}: pola credential mentah ditemukan. Redaksi nilai sebelum mengimpor replay.`);
   const duration = input.duration_ms ?? (input.status === 'WORKING' ? 2600 : 1800);
   if (!Number.isFinite(duration) || duration < 0) throw new Error(`Event ${index + 1}: duration_ms tidak valid.`);
   const eventId = input.event_id ?? `event-${index + 1}`;
@@ -68,12 +114,13 @@ export function normalizeEvent(input, index = 0) {
   return {
     ...input,
     event_id: eventId,
-    schema_version: version,
+    schema_version: '2.0',
+    ...(legacy ? { source_schema_version: version, source_desk_id: sourceDesk } : {}),
     run_id: String(input.run_id ?? 'legacy-run'),
     repo: String(input.repo ?? input.payload?.repo_name ?? 'unknown/repository'),
-    agent_id: input.agent_id ?? AGENTS[desk],
-    desk_id: desk,
-    stage: input.stage ?? STAGES[desk],
+    agent_id: agent.id,
+    desk_id: agent.deskId,
+    stage: agent.stage,
     duration_ms: Math.min(8000, Math.max(600, duration)),
     payload: input.payload ?? {},
   };

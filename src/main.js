@@ -1,13 +1,15 @@
+import './base.css';
 import './style.css';
+import './workspace.css';
 import { createScene } from './scene.js';
 import { buildDesks } from './desks.js';
 import { ReplayEngine, parseEventsJsonl } from './replay.js';
 import { icon } from './icons.js';
 import { layout } from './layout.js';
+import { AGENTS, getAgent } from './agents.js';
 
 const $ = (selector) => document.querySelector(selector);
 const base = import.meta.env.BASE_URL;
-const deskNames = { 1: 'The Profiler', 2: 'Market Hunter', 3: 'Gap Analyst' };
 document.getElementById('app').innerHTML = layout;
 
 let office = null;
@@ -19,6 +21,8 @@ let latestState = { status: 'empty', currentStep: 0, totalEvents: 0, speed: 1 };
 let metrics = null;
 let market = null;
 let report = null;
+let security = null;
+let mission = null;
 let currentRepo = '';
 let sourceFile = '';
 let importedReplay = null;
@@ -47,7 +51,7 @@ function setEvidence(selector, found) {
   node.className = found ? 'evidence-found' : 'evidence-missing';
 }
 function resetResults() {
-  metrics = market = report = null;
+  metrics = market = report = security = mission = null;
   text('#playback-stage', 'Menunggu event');
   ['ccn', 'nloc', 'p90', 'max', 'high'].forEach((key) => text(`#metric-${key}`, '—'));
   text('#metric-files', 'NLOC dianalisis');
@@ -65,19 +69,42 @@ function resetResults() {
   empty.textContent = 'Menunggu pencocokan snapshot';
   $('#market-bars').append(empty);
   text('#market-footnote', 'Persentase adalah kecocokan kata kunci, bukan ukuran seluruh pasar kerja.');
-  text('#mission-text', 'Tiga meja akan merangkum bukti dari repositori menjadi satu misi yang bisa Anda kerjakan.');
+  text('#mission-text', 'Tim merangkum bukti repositori menjadi satu misi. Temuan credential mendapat prioritas pertama.');
   text('#mission-mode', 'RULES FIRST');
   text('#mission-status', 'Menunggu analisis');
   $('#mission-findings').replaceChildren();
   $('#event-log').replaceChildren();
   text('#log-count', '0');
   $('#export-report').disabled = true;
-  for (let id = 1; id <= 3; id++) {
-    const card = $(`#agent-${id}`);
+  $('#download-mission').disabled = true;
+  $('#copy-mission').disabled = true;
+  $('#blueprint-content').hidden = true;
+  $('#blueprint-empty').hidden = false;
+  text('#blueprint-priority', 'MENUNGGU ARCHITECT');
+  $('#blueprint-priority').dataset.priority = '';
+  $('#blueprint-steps').replaceChildren();
+  $('#blueprint-acceptance').replaceChildren();
+  $('#security-banner').hidden = true;
+  text('#security-state', 'Menunggu');
+  $('#security-panel').classList.remove('has-findings');
+  text('#security-count', '—');
+  text('#security-scope', 'Pemindaian belum dilakukan');
+  text('#security-gitignore', '—');
+  text('#security-license', '—');
+  text('#security-summary-text', 'Sentry mencari pola credential yang dikenal pada file saat ini.');
+  text('#security-history', 'Riwayat Git belum dipindai. Keberadaan .gitignore tidak membuktikan semua file sensitif diabaikan.');
+  $('#security-findings').replaceChildren();
+  for (const agent of AGENTS) {
+    const card = $(`#agent-${agent.id}`);
     card.classList.remove('working', 'success', 'error', 'selected');
-    card.querySelector('.agent-status span').textContent = 'Siap';
-    text(`#agent-detail-${id}`, 'Menunggu giliran');
-    desks[id]?.setStatus?.('IDLE');
+    const included = !replay.events.length || replay.events.some((event) => event.agent_id === agent.id);
+    card.querySelector('.agent-status span').textContent = included ? 'Siap' : 'Tidak direkam';
+    text(`#agent-detail-${agent.id}`, included ? 'Menunggu giliran' : 'Tidak tersedia pada replay ini');
+    desks[agent.deskId]?.setStatus?.('IDLE');
+  }
+  if (replay.events.length && !replay.events.some((event) => event.agent_id === 'security_sentry')) {
+    text('#security-state', 'Tidak direkam');
+    text('#security-summary-text', 'Replay lama ini belum memuat pemeriksaan Security Sentry.');
   }
 }
 function applyMetrics(payload) {
@@ -93,7 +120,37 @@ function applyMetrics(payload) {
   setEvidence('#evidence-tests', payload.has_tests);
   setEvidence('#evidence-ci', payload.has_ci);
   text('#repo-language', payload.primary_language || 'Repository');
-  text('#agent-detail-1', `${number(payload.total_files_analyzed ?? payload.files_analyzed ?? 0)} file · CCN ${number(payload.avg_ccn)}`);
+  text('#agent-detail-profiler', `${number(payload.total_files_analyzed ?? payload.files_analyzed ?? 0)} file · CCN ${number(payload.avg_ccn)}`);
+}
+function applySecurity(payload, illustrative = false) {
+  security = payload;
+  const findings = payload.findings || [];
+  const findingCount = payload.total_findings ?? findings.length;
+  const scanned = payload.scanned !== false;
+  text('#security-state', !scanned ? 'Tidak dipindai' : findingCount ? 'Perlu ditinjau' : 'Pola tidak ditemukan');
+  text('#security-count', scanned ? String(findingCount) : '—');
+  text('#security-scope', `${number(payload.scanned_files ?? 0)} file · ${illustrative ? 'data ilustratif' : payload.tracked_files_only ? 'file terlacak saat ini' : 'file saat ini'}`);
+  text('#security-gitignore', payload.has_gitignore ? 'Ditemukan' : 'Belum ditemukan');
+  text('#security-license', payload.license || 'Belum teridentifikasi');
+  text('#security-summary-text', !scanned ? 'Pemindaian belum dilakukan untuk sumber ini.' : findings.length ? 'Ada pola atau file sensitif yang perlu diperiksa. Nilai credential tidak disertakan.' : 'Tidak ditemukan pola secret yang dikenal pada file dalam cakupan pemindaian.');
+  text('#security-history', `Riwayat Git ${payload.history_scanned ? 'dipindai oleh sumber replay' : 'belum dipindai'}. .gitignore dan lisensi hanya diperiksa dari bukti file.${payload.warnings?.length ? ` ${payload.warnings.join(' ')}` : ''}`);
+  $('#security-panel').classList.toggle('has-findings', findings.length > 0);
+  $('#security-banner').hidden = findings.length === 0;
+  text('#security-banner-title', `${findingCount} temuan keamanan perlu ditinjau${illustrative ? ' · contoh ilustratif' : ''}`);
+  const list = $('#security-findings');
+  list.replaceChildren();
+  for (const finding of findings.slice(0, 8)) {
+    const item = document.createElement('li');
+    const type = document.createElement('strong');
+    type.textContent = finding.type.replaceAll('_', ' ');
+    const location = document.createElement('span');
+    location.textContent = `${finding.file}${finding.line ? `:${finding.line}` : ''}`;
+    const masked = document.createElement('code');
+    masked.textContent = '[REDACTED]';
+    item.append(type, location, masked);
+    list.append(item);
+  }
+  text('#agent-detail-security_sentry', `${findingCount} temuan · riwayat ${payload.history_scanned ? 'dipindai' : 'belum dipindai'}`);
 }
 function applyMarket(payload) {
   market = payload;
@@ -131,7 +188,7 @@ function applyMarket(payload) {
     note.textContent = (payload.benchmark_skills || []).slice(0, 4).join(' · ') || 'Snapshot tidak memuat sinyal yang cocok.';
     bars.append(note);
   }
-  text('#agent-detail-2', `${payload.sample_size ?? 0} sampel · ${(payload.benchmark_skills || []).length} sinyal`);
+  text('#agent-detail-market_hunter', `${payload.sample_size ?? 0} sampel · ${(payload.benchmark_skills || []).length} sinyal`);
 }
 function applyReport(payload) {
   report = payload;
@@ -153,8 +210,53 @@ function applyReport(payload) {
     node.append(marker, description);
     findings.append(node);
   }
-  text('#agent-detail-3', '1 misi · berbasis bukti');
+  text('#agent-detail-gap_analyst', `Prioritas ${priorityLabel(payload.priority)}`);
   $('#export-report').disabled = false;
+}
+function priorityLabel(priority) {
+  return { security: 'Keamanan', tests: 'Pengujian', complexity: 'Kompleksitas', ci: 'Otomasi CI', stack: 'Evaluasi stack', maintenance: 'Pemeliharaan' }[priority] || 'Berbasis bukti';
+}
+function applyBlueprint(payload) {
+  mission = payload;
+  $('#blueprint-content').hidden = false;
+  $('#blueprint-empty').hidden = true;
+  text('#blueprint-title', payload.title);
+  text('#blueprint-priority', priorityLabel(payload.priority).toUpperCase());
+  $('#blueprint-priority').dataset.priority = payload.priority;
+  const steps = $('#blueprint-steps');
+  steps.replaceChildren();
+  for (const step of payload.steps) {
+    const item = document.createElement('li');
+    const title = document.createElement('h3');
+    title.textContent = step.title;
+    const description = document.createElement('p');
+    description.textContent = step.instructions;
+    item.append(title, description);
+    if (step.path) {
+      const path = document.createElement('div');
+      path.className = 'blueprint-path';
+      const status = document.createElement('span');
+      status.textContent = { existing: 'Sudah ada', create: 'Buat baru', not_applicable: 'Tanpa perubahan file' }[step.path_status];
+      status.dataset.status = step.path_status;
+      const value = document.createElement('code');
+      value.textContent = step.path;
+      path.append(status, value);
+      item.append(path);
+    }
+    steps.append(item);
+  }
+  const acceptance = $('#blueprint-acceptance');
+  acceptance.replaceChildren();
+  for (const criterion of payload.acceptance_criteria) {
+    const item = document.createElement('li');
+    item.textContent = criterion;
+    acceptance.append(item);
+  }
+  $('#download-mission').disabled = false;
+  $('#copy-mission').disabled = false;
+  $('#export-report').disabled = false;
+  text('#mission-status', 'Blueprint siap diunduh');
+  text('#agent-detail-mission_architect', `${payload.steps.length} langkah · file .md siap`);
 }
 function appendLog(event, index) {
   const row = document.createElement('div');
@@ -165,7 +267,7 @@ function appendLog(event, index) {
   const dot = document.createElement('i');
   dot.className = `log-dot desk-${event.desk_id}`;
   const name = document.createElement('strong');
-  name.textContent = deskNames[event.desk_id] || event.agent_id;
+  name.textContent = getAgent(event.agent_id)?.shortName || event.agent_id;
   const message = document.createElement('span');
   message.className = 'log-message';
   message.textContent = event.bubble_text;
@@ -179,23 +281,27 @@ function appendLog(event, index) {
 const replay = new ReplayEngine({
   onEvent(event, index, options = {}) {
     currentRepo = event.repo || currentRepo;
-    const card = $(`#agent-${event.desk_id}`);
+    const agent = getAgent(event.agent_id);
+    const deskId = agent?.deskId;
+    const card = $(`#agent-${event.agent_id}`);
     if (card) {
       card.classList.remove('working', 'success', 'error');
       card.classList.add(event.status.toLowerCase());
       card.querySelector('.agent-status span').textContent = { WORKING: 'Bekerja', SUCCESS: 'Selesai', ERROR: 'Gagal' }[event.status];
     }
-    desks[event.desk_id]?.setStatus?.(event.status);
-    if (desks[event.desk_id]?.bubbleDiv) desks[event.desk_id].bubbleDiv.textContent = event.bubble_text;
-    if (!options.reconstruct && $('#follow-camera').checked && !reduceMotion) office?.focusDesk?.(event.desk_id);
-    text('#playback-stage', `${deskNames[event.desk_id] || event.agent_id} · ${event.status === 'SUCCESS' ? 'Selesai' : event.status === 'ERROR' ? 'Gagal' : 'Bekerja'}`);
+    desks[deskId]?.setStatus?.(event.status);
+    if (desks[deskId]?.bubbleDiv) desks[deskId].bubbleDiv.textContent = event.bubble_text;
+    if (!options.reconstruct && $('#follow-camera').checked && !reduceMotion) office?.focusDesk?.(deskId);
+    text('#playback-stage', `${agent?.shortName || event.agent_id} · ${event.status === 'SUCCESS' ? 'Selesai' : event.status === 'ERROR' ? 'Gagal' : 'Bekerja'}`);
     if (event.status === 'SUCCESS') {
-      if (event.desk_id === 1) applyMetrics(event.payload);
-      if (event.desk_id === 2) applyMarket(event.payload);
-      if (event.desk_id === 3) applyReport(event.payload);
+      if (event.agent_id === 'profiler') applyMetrics(event.payload);
+      if (event.agent_id === 'security_sentry') applySecurity(event.payload, Boolean(event.demo || event.data_kind === 'illustrative' || event.payload.demo));
+      if (event.agent_id === 'market_hunter') applyMarket(event.payload);
+      if (event.agent_id === 'gap_analyst') applyReport(event.payload);
+      if (event.agent_id === 'mission_architect') applyBlueprint(event.payload);
     }
     if (event.status === 'ERROR') {
-      text(`#agent-detail-${event.desk_id}`, 'Lihat detail pada activity log');
+      text(`#agent-detail-${event.agent_id}`, 'Lihat detail pada activity log');
       text('#mission-text', event.bubble_text);
       text('#mission-status', 'Pipeline berhenti dengan error');
       toast(event.bubble_text);
@@ -295,6 +401,7 @@ $('#event-progress').addEventListener('input', (event) => {
 });
 $('#speed').addEventListener('click', () => { const speeds = [0.5, 1, 1.5, 2]; replay.setSpeed(speeds[(speeds.indexOf(latestState.speed) + 1) % speeds.length]); });
 $('#reset-camera').addEventListener('click', () => office?.resetView?.());
+$('#show-security').addEventListener('click', () => $('#security-panel').scrollIntoView({ behavior: reduceMotion ? 'instant' : 'smooth', block: 'center' }));
 $('#quality-toggle').addEventListener('click', () => { const values = ['auto', 'high', 'low']; setQuality(values[(values.indexOf(quality) + 1) % 3]); });
 $('#quality-select').addEventListener('change', (event) => setQuality(event.target.value));
 $('#fullscreen').addEventListener('click', async () => {
@@ -311,7 +418,14 @@ for (const button of document.querySelectorAll('[data-desk]')) button.addEventLi
 });
 $('#nav-office').addEventListener('click', () => { window.scrollTo({ top: 0, behavior: reduceMotion ? 'instant' : 'smooth' }); office?.resetView?.(); });
 $('#nav-activity').addEventListener('click', () => $('#activity-panel').scrollIntoView({ behavior: reduceMotion ? 'instant' : 'smooth', block: 'center' }));
-for (const button of document.querySelectorAll('[data-dialog]')) button.addEventListener('click', () => document.getElementById(button.dataset.dialog).showModal());
+for (const button of document.querySelectorAll('[data-dialog]')) button.addEventListener('click', () => {
+  $('#theme-select').value = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+  document.getElementById(button.dataset.dialog).showModal();
+});
+$('#theme-select').addEventListener('change', (event) => {
+  document.documentElement.dataset.theme = event.target.value;
+  try { localStorage.setItem('devradar-theme', event.target.value); } catch { /* Theme still works without storage. */ }
+});
 for (const button of document.querySelectorAll('.close-dialog')) button.addEventListener('click', () => button.closest('dialog').close());
 for (const dialog of document.querySelectorAll('dialog')) dialog.addEventListener('click', (event) => {
   if (event.target !== dialog) return;
@@ -319,7 +433,7 @@ for (const dialog of document.querySelectorAll('dialog')) dialog.addEventListene
   if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
 });
 $('#export-report').addEventListener('click', () => {
-  const output = { exported_at: new Date().toISOString(), repo: currentRepo, source_file: sourceFile, data_kind: market?.snapshot_kind || 'unknown', metrics, market, report };
+  const output = { schema_version: '2.0', exported_at: new Date().toISOString(), repo: currentRepo, source: sourceFile.startsWith('demo/') ? 'illustrative demo' : 'local replay', data_kind: market?.snapshot_kind || 'unknown', metrics, security, market, report, mission };
   const url = URL.createObjectURL(new Blob([JSON.stringify(output, null, 2)], { type: 'application/json' }));
   const anchor = document.createElement('a');
   anchor.href = url;
@@ -327,6 +441,21 @@ $('#export-report').addEventListener('click', () => {
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   toast('Laporan JSON berhasil diunduh.');
+});
+function downloadMission() {
+  if (!mission?.markdown) return;
+  const url = URL.createObjectURL(new Blob([mission.markdown], { type: 'text/markdown;charset=utf-8' }));
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = 'MISSION_CHALLENGE.md';
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+$('#download-mission').addEventListener('click', () => { downloadMission(); toast('MISSION_CHALLENGE.md diunduh.'); });
+$('#copy-mission').addEventListener('click', async () => {
+  if (!mission?.markdown) return;
+  try { await navigator.clipboard.writeText(mission.markdown); toast('Blueprint berhasil disalin.'); }
+  catch { downloadMission(); toast('Akses clipboard tidak tersedia. Blueprint diunduh sebagai file .md.'); }
 });
 $('#import-trigger').addEventListener('click', () => { if (!loading) $('#import-file').click(); });
 $('#import-file').addEventListener('change', async (event) => {

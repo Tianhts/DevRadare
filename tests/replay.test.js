@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { ReplayEngine, normalizeEvent, parseEventsJsonl, validateEvents } from '../src/replay.js';
+import { AGENTS, AGENT_BY_ID } from '../src/agents.js';
 
 const event = (id, extra = {}) => ({
   event_id: `evt-${id}`, schema_version: '1.0', run_id: 'test-run', repo: 'demo/test',
@@ -15,6 +16,10 @@ test('JSONL parser accepts BOM, CRLF, blank lines, and legacy defaults', () => {
   assert.equal(result.length, 1);
   assert.equal(result[0].stage, 'MARKET_MATCH');
   assert.equal(result[0].agent_id, 'market_hunter');
+  assert.equal(result[0].desk_id, 3);
+  assert.equal(result[0].source_desk_id, 2);
+  assert.equal(result[0].source_schema_version, '1.0');
+  assert.equal(result[0].schema_version, '2.0');
   assert.equal(result[0].duration_ms, 1800);
   assert.equal(result[0].run_id, 'legacy-run');
 });
@@ -44,6 +49,86 @@ test('desk identity and one-run metadata are checked before a replay is loaded',
     { desk_id: 2, status: 'SUCCESS', bubble_text: 'Legacy market', event_id: 'legacy-2', payload: {} },
   ]);
   assert.ok(result.every(value => value.repo === 'demo/legacy' && value.run_id === 'legacy-run'));
+});
+
+test('v2 stable agent identities survive desk changes and legacy migration is idempotent', () => {
+  assert.equal(AGENTS.length, 5);
+  assert.deepEqual(AGENTS.map(agent => agent.deskId), [1, 2, 3, 4, 5]);
+  assert.equal(AGENT_BY_ID.security_sentry.stage, 'SECURITY_SCAN');
+  const relocated = normalizeEvent(event(1, { schema_version: '2.0', agent_id: 'market_hunter', stage: 'MARKET_MATCH', desk_id: 1 }));
+  assert.equal(relocated.desk_id, 3);
+  assert.equal(relocated.agent_id, 'market_hunter');
+  const withoutDesk = normalizeEvent(event(1, { schema_version: '2.0', agent_id: 'mission_architect', stage: 'MISSION_BLUEPRINT', desk_id: undefined }));
+  assert.equal(withoutDesk.desk_id, 5);
+  assert.throws(() => normalizeEvent(event(1, { schema_version: '2.0', agent_id: undefined })), /agent_id/);
+  assert.throws(() => normalizeEvent(event(1, { schema_version: '2.0', agent_id: 'toString' })), /agent_id/);
+  assert.throws(() => normalizeEvent(event(1, { schema_version: '2.0', agent_id: '__proto__' })), /agent_id/);
+  const legacy = [
+    event(1),
+    event(2, { desk_id: 2, agent_id: 'market_hunter', stage: 'MARKET_MATCH' }),
+    event(3, { desk_id: 3, agent_id: 'gap_analyst', stage: 'SYNTHESIS' }),
+  ];
+  const first = validateEvents(legacy);
+  const second = validateEvents(first);
+  assert.deepEqual(second, first);
+  assert.deepEqual(first.map(value => value.desk_id), [1, 3, 4]);
+  assert.deepEqual(first.map(value => value.agent_id), ['profiler', 'market_hunter', 'gap_analyst']);
+});
+
+test('security findings and mission paths require a safe typed public contract', () => {
+  const finding = { type: 'github_token', file: '.env', line: 3, masked: '[REDACTED]' };
+  const step = { title: 'Tambahkan aturan', instructions: 'Tinjau ignore lokal.', path: '.gitignore', path_status: 'create' };
+  for (const payload of [
+    { findings: 'none' }, { findings: [null] }, { findings: [{ ...finding, masked: 'partial-value' }] },
+    { findings: [{ ...finding, line: 0 }] }, { findings: [{ ...finding, file: '../.env' }] },
+    { steps: 4 }, { steps: [null] }, { steps: [{ ...step, path_status: 'guessed' }] },
+    { steps: [{ ...step, path: 'C:/repo/file' }] }, { steps: [{ ...step, path: '../file' }] },
+    { steps: [{ ...step, path: '' }] }, { steps: [{ ...step, path: null }] },
+    { steps: [{ ...step, path_status: 'not_applicable' }] }, { acceptance_criteria: 'done' }, { priority: 'redis' },
+    { scanned_files: -1 }, { history_scanned: 'false' }, { license: { kind: 'MIT' } },
+  ]) assert.throws(() => normalizeEvent(event(1, { payload })), /payload\./);
+  assert.doesNotThrow(() => normalizeEvent(event(1, { payload: { findings: [finding], steps: [step], priority: 'security', history_scanned: false } })));
+  assert.doesNotThrow(() => normalizeEvent(event(1, { payload: { steps: [{ ...step, path_status: 'not_applicable', path: null }], license: null } })));
+});
+
+test('architect success requires a complete blueprint and accepts Python null manual paths', () => {
+  const blueprint = {
+    filename: 'MISSION_CHALLENGE.md', title: 'Perbaiki hygiene repo', priority: 'security',
+    steps: [{ title: 'Rotasi credential', instructions: 'Tinjau dan cabut credential pada penyedia bila terpapar.', path: null, path_status: 'not_applicable' }],
+    acceptance_criteria: ['Nilai credential tidak disertakan dalam output publik.'], markdown: '# MISSION_CHALLENGE\nPanduan kerja.',
+  };
+  const architect = payload => event(1, { schema_version: '2.0', agent_id: 'mission_architect', desk_id: 5, stage: 'MISSION_BLUEPRINT', status: 'SUCCESS', payload });
+  assert.doesNotThrow(() => normalizeEvent(architect(blueprint)));
+  assert.throws(() => normalizeEvent(architect({})), /payload\./);
+  for (const field of ['filename', 'title', 'priority', 'steps', 'acceptance_criteria', 'markdown']) {
+    const missing = { ...blueprint };
+    delete missing[field];
+    assert.throws(() => normalizeEvent(architect(missing)), /payload\./);
+    assert.throws(() => normalizeEvent(architect({ ...blueprint, [field]: null })), /payload\./);
+  }
+  assert.throws(() => normalizeEvent(architect({ ...blueprint, steps: [] })), /payload.steps/);
+  assert.throws(() => normalizeEvent(architect({ ...blueprint, acceptance_criteria: [] })), /payload.acceptance_criteria/);
+  assert.throws(() => normalizeEvent(architect({ ...blueprint, filename: '../MISSION_CHALLENGE.md' })), /payload.filename/);
+  assert.doesNotThrow(() => normalizeEvent(event(1, { schema_version: '1.0', status: 'SUCCESS', payload: {} })));
+});
+
+test('known unredacted credentials are rejected anywhere before UI callbacks', () => {
+  const tokens = ['ghp_' + 'a'.repeat(36), 'github_pat_' + 'A1_'.repeat(25), 'sk-proj-' + 'x'.repeat(40), 'AKIA' + 'A'.repeat(16), 'AIza' + 'x'.repeat(35), '-----BEGIN ' + 'PRIVATE KEY-----'];
+  for (const token of tokens) {
+    assert.throws(() => normalizeEvent(event(1, { bubble_text: token })), /credential mentah/);
+    assert.throws(() => normalizeEvent(event(1, { payload: { markdown: token } })), /credential mentah/);
+    assert.throws(() => normalizeEvent(event(1, { repo: `demo/${token}` })), /credential mentah/);
+    assert.throws(() => normalizeEvent(event(1, { schema_version: token })), error => {
+      assert.match(error.message, /schema_version/);
+      assert.equal(error.message.includes(token), false);
+      return true;
+    });
+  }
+  let applied = 0;
+  const replay = new ReplayEngine({ onEvent: () => applied++ });
+  assert.throws(() => replay.load([event(1, { payload: { markdown: tokens[0] } })], { autoPlay: true }), /credential mentah/);
+  assert.equal(applied, 0);
+  replay.dispose();
 });
 
 test('typed report and market payloads cannot crash the view callbacks', () => {
@@ -173,17 +258,28 @@ test('HTTP and parsing failures report an error state without retaining a stale 
   assert.match(errors[0], /404/);
 });
 
-test('all bundled demos are valid six-event illustrative runs with complete payloads', async () => {
+test('all bundled demos are ten-event illustrative runs with security-first blueprints', async () => {
   for (const slug of ['python-api', 'typescript-service', 'go-service']) {
     const text = await readFile(new URL(`../public/demo/${slug}.jsonl`, import.meta.url), 'utf8');
     const events = parseEventsJsonl(text);
-    assert.equal(events.length, 6);
+    assert.equal(events.length, 10);
     assert.ok(events.every(value => value.repo === `demo/${slug}` && value.demo));
-    assert.deepEqual(events.map(value => value.desk_id), [1, 1, 2, 2, 3, 3]);
+    assert.deepEqual(events.map(value => value.desk_id), [1, 1, 2, 2, 3, 3, 4, 4, 5, 5]);
+    assert.deepEqual(events.filter(value => value.status === 'SUCCESS').map(value => value.agent_id), AGENTS.map(agent => agent.id));
     assert.ok(events[1].payload.total_nloc > 0);
     assert.ok(events[1].payload.total_functions > 0);
-    assert.equal(events[3].payload.snapshot_kind, 'illustrative');
-    assert.ok(events[3].payload.skill_demand.every(item => item.percentage === item.count / events[3].payload.sample_size * 100));
-    assert.ok(events[5].payload.actionable_mission);
+    assert.equal(events[3].payload.history_scanned, false);
+    assert.ok(events[3].payload.findings.every(finding => finding.masked === '[REDACTED]'));
+    assert.equal(events[5].payload.snapshot_kind, 'illustrative');
+    assert.ok(events[5].payload.skill_demand.every(item => item.percentage === item.count / events[5].payload.sample_size * 100));
+    assert.ok(events[7].payload.actionable_mission);
+    const expectedPriority = { 'python-api': 'security', 'typescript-service': 'tests', 'go-service': 'ci' }[slug];
+    assert.equal(events[7].payload.priority, expectedPriority);
+    assert.equal(events[9].payload.priority, expectedPriority);
+    assert.equal(events[9].payload.filename, 'MISSION_CHALLENGE.md');
+    assert.ok(events[9].payload.steps.length >= 3);
+    assert.match(events[9].payload.markdown, /Data ilustratif/);
+    assert.match(events[9].payload.markdown, /repo target/);
+    assert.ok(events[9].payload.steps.every(step => ['existing', 'create', 'not_applicable'].includes(step.path_status)));
   }
 });
