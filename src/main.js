@@ -1,21 +1,363 @@
+import './style.css';
 import { createScene } from './scene.js';
 import { buildDesks } from './desks.js';
-import { ReplayEngine } from './replay.js';
+import { ReplayEngine, parseEventsJsonl } from './replay.js';
+import { icon } from './icons.js';
+import { layout } from './layout.js';
 
-// Inisialisasi Seluruh Modul
-const container = document.getElementById('app');
-const { scene, camera, renderer, labelRenderer, controls } = createScene(container);
-const deskRegistry = buildDesks(scene);
+const $ = (selector) => document.querySelector(selector);
+const base = import.meta.env.BASE_URL;
+const deskNames = { 1: 'The Profiler', 2: 'Market Hunter', 3: 'Gap Analyst' };
+document.getElementById('app').innerHTML = layout;
 
-// Jalankan Engine Replay
-const replay = new ReplayEngine(camera, controls, deskRegistry);
-replay.loadEvents('/events.jsonl');
+let office = null;
+let desks = {};
+let animationId;
+let lastTime = 0;
+let elapsed = 0;
+let latestState = { status: 'empty', currentStep: 0, totalEvents: 0, speed: 1 };
+let metrics = null;
+let market = null;
+let report = null;
+let currentRepo = '';
+let sourceFile = '';
+let importedReplay = null;
+let loading = false;
+let toastTimer;
+let quality = 'auto';
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-// Render Loop
-function animate() {
-  requestAnimationFrame(animate);
-  controls.update();
-  renderer.render(scene, camera);
-  labelRenderer.render(scene, camera);
+function toast(message) {
+  const node = $('#toast');
+  node.textContent = message;
+  node.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { node.hidden = true; }, 4500);
 }
-animate();
+function text(selector, value) { $(selector).textContent = value; }
+function number(value) { return value != null && Number.isFinite(Number(value)) ? new Intl.NumberFormat('id-ID', { maximumFractionDigits: 1 }).format(Number(value)) : '—'; }
+function setEvidence(selector, found) {
+  const node = $(selector);
+  if (typeof found !== 'boolean') {
+    node.textContent = 'Tidak tersedia';
+    node.className = '';
+    return;
+  }
+  node.textContent = found ? 'Terdeteksi' : 'Belum ditemukan';
+  node.className = found ? 'evidence-found' : 'evidence-missing';
+}
+function resetResults() {
+  metrics = market = report = null;
+  text('#playback-stage', 'Menunggu event');
+  ['ccn', 'nloc', 'p90', 'max', 'high'].forEach((key) => text(`#metric-${key}`, '—'));
+  text('#metric-files', 'NLOC dianalisis');
+  text('#metric-functions', 'kompleksitas fungsi');
+  text('#profile-state', 'Menunggu audit');
+  text('#evidence-tests', 'Menunggu');
+  text('#evidence-ci', 'Menunggu');
+  $('#evidence-tests').className = '';
+  $('#evidence-ci').className = '';
+  text('#market-sample', 'SNAPSHOT');
+  text('#snapshot-description', 'Permintaan teknologi dari snapshot lokal.');
+  $('#market-bars').replaceChildren();
+  const empty = document.createElement('p');
+  empty.className = 'market-empty';
+  empty.textContent = 'Menunggu pencocokan snapshot';
+  $('#market-bars').append(empty);
+  text('#market-footnote', 'Persentase adalah kecocokan kata kunci, bukan ukuran seluruh pasar kerja.');
+  text('#mission-text', 'Tiga meja akan merangkum bukti dari repositori menjadi satu misi yang bisa Anda kerjakan.');
+  text('#mission-mode', 'RULES FIRST');
+  text('#mission-status', 'Menunggu analisis');
+  $('#mission-findings').replaceChildren();
+  $('#event-log').replaceChildren();
+  text('#log-count', '0');
+  $('#export-report').disabled = true;
+  for (let id = 1; id <= 3; id++) {
+    const card = $(`#agent-${id}`);
+    card.classList.remove('working', 'success', 'error', 'selected');
+    card.querySelector('.agent-status span').textContent = 'Siap';
+    text(`#agent-detail-${id}`, 'Menunggu giliran');
+    desks[id]?.setStatus?.('IDLE');
+  }
+}
+function applyMetrics(payload) {
+  metrics = payload;
+  text('#profile-state', 'Audit selesai');
+  text('#metric-ccn', number(payload.avg_ccn));
+  text('#metric-nloc', number(payload.total_nloc ?? payload.nloc));
+  text('#metric-functions', `${number(payload.total_functions ?? payload.functions_analyzed ?? 0)} fungsi dianalisis`);
+  text('#metric-files', `${number(payload.total_files_analyzed ?? payload.files_analyzed ?? 0)} file sumber`);
+  text('#metric-p90', number(payload.p90_ccn));
+  text('#metric-max', number(payload.max_ccn));
+  text('#metric-high', number(payload.high_complexity_funcs ?? payload.high_ccn_count));
+  setEvidence('#evidence-tests', payload.has_tests);
+  setEvidence('#evidence-ci', payload.has_ci);
+  text('#repo-language', payload.primary_language || 'Repository');
+  text('#agent-detail-1', `${number(payload.total_files_analyzed ?? payload.files_analyzed ?? 0)} file · CCN ${number(payload.avg_ccn)}`);
+}
+function applyMarket(payload) {
+  market = payload;
+  const date = payload.snapshot_date || 'tanpa tanggal';
+  const illustrative = payload.snapshot_kind === 'illustrative' || payload.is_illustrative || String(payload.source || '').toLowerCase().includes('illustrat');
+  text('#market-sample', `${payload.sample_size ?? 0} SAMPEL`);
+  text('#snapshot-description', `${illustrative ? 'Data ilustratif' : 'Snapshot lokal'} · ${date}`);
+  text('#market-footnote', illustrative ? 'Contoh sintetis untuk demo. Bukan statistik pasar kerja aktual.' : 'Snapshot terbatas; persentase kecocokan kata kunci bukan statistik seluruh pasar kerja.');
+  const bars = $('#market-bars');
+  bars.replaceChildren();
+  const demands = payload.skill_demand || [];
+  const rows = Array.isArray(demands) ? demands : Object.entries(demands).map(([skill, value]) => ({ skill, ...(typeof value === 'object' ? value : { percentage: value }) }));
+  for (const demand of rows.slice(0, 4)) {
+    const row = document.createElement('div');
+    row.className = 'market-row';
+    const line = document.createElement('div');
+    line.className = 'market-row-label';
+    const label = document.createElement('span');
+    label.textContent = demand.skill || demand.name || 'Teknologi';
+    const value = document.createElement('b');
+    const percentage = Math.min(100, Math.max(0, Number(demand.percentage ?? demand.percent ?? 0) || 0));
+    value.textContent = `${number(percentage)}%`;
+    line.append(label, value);
+    const track = document.createElement('div');
+    track.className = 'market-track';
+    const fill = document.createElement('span');
+    fill.style.width = `${percentage}%`;
+    track.append(fill);
+    row.append(line, track);
+    bars.append(row);
+  }
+  if (!rows.length) {
+    const note = document.createElement('p');
+    note.className = 'market-empty';
+    note.textContent = (payload.benchmark_skills || []).slice(0, 4).join(' · ') || 'Snapshot tidak memuat sinyal yang cocok.';
+    bars.append(note);
+  }
+  text('#agent-detail-2', `${payload.sample_size ?? 0} sampel · ${(payload.benchmark_skills || []).length} sinyal`);
+}
+function applyReport(payload) {
+  report = payload;
+  text('#mission-text', payload.actionable_mission || 'Tinjau bukti repositori untuk memilih langkah berikutnya.');
+  text('#mission-mode', { gemini: 'GEMINI', cache: 'CACHE', template: 'TEMPLATE' }[payload.generation_mode] || 'TEMPLATE');
+  text('#mission-status', 'Misi siap dikerjakan');
+  const findings = $('#mission-findings');
+  findings.replaceChildren();
+  const strength = (payload.strengths || payload.rule_based_strengths || [])[0];
+  const gap = (payload.observed_gaps || payload.rule_based_gaps || [])[0];
+  for (const [value, kind] of [[strength, 'strength'], [gap, 'gap']]) {
+    if (!value) continue;
+    const node = document.createElement('div');
+    node.className = `finding ${kind}`;
+    const marker = document.createElement('span');
+    marker.textContent = kind === 'strength' ? '✓' : '↗';
+    const description = document.createElement('p');
+    description.textContent = value;
+    node.append(marker, description);
+    findings.append(node);
+  }
+  text('#agent-detail-3', '1 misi · berbasis bukti');
+  $('#export-report').disabled = false;
+}
+function appendLog(event, index) {
+  const row = document.createElement('div');
+  row.className = `log-row ${event.status.toLowerCase()}`;
+  const sequence = document.createElement('span');
+  sequence.className = 'log-index';
+  sequence.textContent = String(index + 1).padStart(2, '0');
+  const dot = document.createElement('i');
+  dot.className = `log-dot desk-${event.desk_id}`;
+  const name = document.createElement('strong');
+  name.textContent = deskNames[event.desk_id] || event.agent_id;
+  const message = document.createElement('span');
+  message.className = 'log-message';
+  message.textContent = event.bubble_text;
+  const status = document.createElement('span');
+  status.className = 'log-status';
+  status.textContent = { SUCCESS: 'Selesai', WORKING: 'Bekerja', ERROR: 'Gagal' }[event.status];
+  row.append(sequence, dot, name, message, status);
+  $('#event-log').prepend(row);
+  text('#log-count', String(index + 1));
+}
+const replay = new ReplayEngine({
+  onEvent(event, index, options = {}) {
+    currentRepo = event.repo || currentRepo;
+    const card = $(`#agent-${event.desk_id}`);
+    if (card) {
+      card.classList.remove('working', 'success', 'error');
+      card.classList.add(event.status.toLowerCase());
+      card.querySelector('.agent-status span').textContent = { WORKING: 'Bekerja', SUCCESS: 'Selesai', ERROR: 'Gagal' }[event.status];
+    }
+    desks[event.desk_id]?.setStatus?.(event.status);
+    if (desks[event.desk_id]?.bubbleDiv) desks[event.desk_id].bubbleDiv.textContent = event.bubble_text;
+    if (!options.reconstruct && $('#follow-camera').checked && !reduceMotion) office?.focusDesk?.(event.desk_id);
+    text('#playback-stage', `${deskNames[event.desk_id] || event.agent_id} · ${event.status === 'SUCCESS' ? 'Selesai' : event.status === 'ERROR' ? 'Gagal' : 'Bekerja'}`);
+    if (event.status === 'SUCCESS') {
+      if (event.desk_id === 1) applyMetrics(event.payload);
+      if (event.desk_id === 2) applyMarket(event.payload);
+      if (event.desk_id === 3) applyReport(event.payload);
+    }
+    if (event.status === 'ERROR') {
+      text(`#agent-detail-${event.desk_id}`, 'Lihat detail pada activity log');
+      text('#mission-text', event.bubble_text);
+      text('#mission-status', 'Pipeline berhenti dengan error');
+      toast(event.bubble_text);
+    }
+    appendLog(event, index);
+  },
+  onStateChange(state) {
+    latestState = state;
+    if (state.reset) resetResults();
+    const playing = state.status === 'playing';
+    $('#play-pause').innerHTML = icon(playing ? 'pause' : 'play', 16);
+    $('#play-pause').setAttribute('aria-label', playing ? 'Jeda replay' : 'Putar replay');
+    $('#start-demo').innerHTML = `${icon(playing ? 'pause' : 'play', 17)}<span>${playing ? 'Jeda replay' : state.status === 'complete' ? 'Putar lagi' : 'Jalankan demo'}</span>`;
+    const labels = { ready: 'Siap diputar', playing: 'Replay berjalan', paused: 'Replay dijeda', complete: 'Replay selesai', error: 'Gagal memuat', empty: 'Menyiapkan replay' };
+    text('#scene-status', labels[state.status] || 'Siap diputar');
+    $('.replay-indicator').classList.toggle('is-playing', playing);
+    const progress = $('#event-progress');
+    progress.max = state.totalEvents || 1;
+    progress.value = state.currentStep || 0;
+    progress.disabled = !state.totalEvents || loading;
+    progress.style.setProperty('--progress', `${state.totalEvents ? state.currentStep / state.totalEvents * 100 : 0}%`);
+    text('#event-count', `${String(state.currentStep || 0).padStart(2, '0')} / ${String(state.totalEvents || 0).padStart(2, '0')}`);
+    text('#speed', `${state.speed || 1}×`);
+  },
+  onError(error) { toast(`Replay tidak dapat dimuat: ${error.message}`); },
+});
+
+try {
+  office = createScene($('#scene-container'));
+  desks = buildDesks(office.scene);
+  function animate(time) {
+    const delta = lastTime ? Math.min((time - lastTime) / 1000, 0.1) : 0;
+    lastTime = time;
+    elapsed += delta;
+    if (!document.hidden) {
+      office.update?.(delta, elapsed);
+      Object.values(desks).forEach((desk) => desk.update?.(reduceMotion ? 0 : elapsed));
+      office.renderer.render(office.scene, office.camera);
+      office.labelRenderer.render(office.scene, office.camera);
+    }
+    animationId = requestAnimationFrame(animate);
+  }
+  animationId = requestAnimationFrame(animate);
+} catch (error) {
+  $('#scene-fallback').hidden = false;
+  $('#scene-container').hidden = true;
+  console.warn('DevRadar: WebGL unavailable.', error);
+}
+function setQuality(value) {
+  quality = value;
+  office?.setQuality?.(value);
+  $('#quality-select').value = value;
+  text('#quality-toggle', { auto: 'HD', high: 'HD+', low: 'ECO' }[value]);
+  $('#quality-toggle').setAttribute('aria-label', `Kualitas render: ${{ auto: 'Otomatis', high: 'HD', low: 'Hemat daya' }[value]}`);
+  toast(`Kualitas render: ${{ auto: 'otomatis', high: 'HD', low: 'hemat daya' }[value]}`);
+}
+async function loadSelected(autoPlay = true) {
+  loading = true;
+  $('#repo-select').disabled = true;
+  replay.pause();
+  resetResults();
+  sourceFile = $('#repo-select').value;
+  const languages = { 'demo/python-api.jsonl': 'Python', 'demo/typescript-service.jsonl': 'TypeScript', 'demo/go-service.jsonl': 'Go' };
+  text('#repo-language', languages[sourceFile] || 'Repository');
+  text('#source-label', sourceFile.startsWith('demo/') ? 'DATA ILUSTRATIF' : 'PIPELINE LOKAL');
+  try {
+    const events = sourceFile === 'imported' && importedReplay
+      ? replay.load(importedReplay.events, { autoPlay })
+      : await replay.loadEvents(`${base}${sourceFile}`, { autoPlay });
+    if (sourceFile === 'imported' && importedReplay) sourceFile = importedReplay.name;
+    currentRepo = events?.[0]?.repo || '';
+    if (events?.some((event) => event.repo?.startsWith('demo/') || event.payload?.snapshot_kind === 'illustrative')) {
+      text('#source-label', 'DATA ILUSTRATIF');
+    }
+  } finally {
+    loading = false;
+    $('#repo-select').disabled = false;
+    $('#event-progress').disabled = !latestState.totalEvents;
+  }
+}
+function togglePlay() {
+  if (loading) return;
+  if (latestState.status === 'playing') replay.pause();
+  else if (latestState.status === 'complete') replay.restart();
+  else if (['empty', 'error'].includes(latestState.status)) loadSelected();
+  else replay.play();
+}
+$('#play-pause').addEventListener('click', togglePlay);
+$('#start-demo').addEventListener('click', togglePlay);
+$('#restart').addEventListener('click', () => { if (!loading) replay.restart({ autoPlay: true }); });
+$('#repo-select').addEventListener('change', () => loadSelected(true));
+$('#event-progress').addEventListener('input', (event) => {
+  // pause() notifies the view synchronously and updates the range's value.
+  const targetStep = Number(event.target.value);
+  replay.pause();
+  replay.seek(targetStep);
+});
+$('#speed').addEventListener('click', () => { const speeds = [0.5, 1, 1.5, 2]; replay.setSpeed(speeds[(speeds.indexOf(latestState.speed) + 1) % speeds.length]); });
+$('#reset-camera').addEventListener('click', () => office?.resetView?.());
+$('#quality-toggle').addEventListener('click', () => { const values = ['auto', 'high', 'low']; setQuality(values[(values.indexOf(quality) + 1) % 3]); });
+$('#quality-select').addEventListener('change', (event) => setQuality(event.target.value));
+$('#fullscreen').addEventListener('click', async () => {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else if ($('#scene-shell').requestFullscreen) await $('#scene-shell').requestFullscreen();
+    else toast('Layar penuh belum didukung browser ini.');
+  } catch { toast('Browser tidak mengizinkan mode layar penuh.'); }
+});
+for (const button of document.querySelectorAll('[data-desk]')) button.addEventListener('click', () => {
+  document.querySelectorAll('.agent-card').forEach((card) => card.classList.remove('selected'));
+  button.classList.add('selected');
+  office?.focusDesk?.(Number(button.dataset.desk));
+});
+$('#nav-office').addEventListener('click', () => { window.scrollTo({ top: 0, behavior: reduceMotion ? 'instant' : 'smooth' }); office?.resetView?.(); });
+$('#nav-activity').addEventListener('click', () => $('#activity-panel').scrollIntoView({ behavior: reduceMotion ? 'instant' : 'smooth', block: 'center' }));
+for (const button of document.querySelectorAll('[data-dialog]')) button.addEventListener('click', () => document.getElementById(button.dataset.dialog).showModal());
+for (const button of document.querySelectorAll('.close-dialog')) button.addEventListener('click', () => button.closest('dialog').close());
+for (const dialog of document.querySelectorAll('dialog')) dialog.addEventListener('click', (event) => {
+  if (event.target !== dialog) return;
+  const rect = dialog.getBoundingClientRect();
+  if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
+});
+$('#export-report').addEventListener('click', () => {
+  const output = { exported_at: new Date().toISOString(), repo: currentRepo, source_file: sourceFile, data_kind: market?.snapshot_kind || 'unknown', metrics, market, report };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(output, null, 2)], { type: 'application/json' }));
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = `devradar-${(currentRepo || 'report').replace(/[^a-z0-9_-]/gi, '-')}.json`;
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast('Laporan JSON berhasil diunduh.');
+});
+$('#import-trigger').addEventListener('click', () => { if (!loading) $('#import-file').click(); });
+$('#import-file').addEventListener('change', async (event) => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  try {
+    if (file.size > 1024 * 1024) throw new Error('Batas ukuran replay adalah 1 MB.');
+    const events = parseEventsJsonl(await file.text());
+    importedReplay = { events, name: file.name };
+    replay.load(events, { autoPlay: false });
+    sourceFile = file.name;
+    currentRepo = events[0]?.repo || file.name;
+    text('#source-label', 'FILE LOKAL');
+    text('#repo-language', 'Import');
+    const select = $('#repo-select');
+    select.querySelector('option[value="imported"]')?.remove();
+    const option = document.createElement('option');
+    option.value = 'imported';
+    option.textContent = currentRepo;
+    select.append(option);
+    select.value = 'imported';
+    toast('Replay dimuat. Klik putar untuk mulai.');
+  } catch (error) { toast(`Impor gagal: ${error.message}`); }
+  event.target.value = '';
+});
+function dispose() {
+  replay.dispose();
+  cancelAnimationFrame(animationId);
+  clearTimeout(toastTimer);
+  office?.dispose?.();
+}
+window.addEventListener('pagehide', dispose, { once: true });
+if (import.meta.hot) import.meta.hot.dispose(dispose);
+loadSelected(!reduceMotion);

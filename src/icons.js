@@ -1,0 +1,31 @@
+export function icon(name, size = 20) {
+  const paths = {
+    radar: '<circle cx="12" cy="12" r="9" opacity=".45"/><path d="M12 3v9l7-4M4 15a8 8 0 0 0 12 4"/><circle cx="12" cy="12" r="1.5"/>',
+    grid: '<rect x="3.5" y="3.5" width="6" height="6" rx="1.5"/><rect x="14.5" y="3.5" width="6" height="6" rx="1.5"/><rect x="3.5" y="14.5" width="6" height="6" rx="1.5"/><rect x="14.5" y="14.5" width="6" height="6" rx="1.5"/>',
+    activity: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
+    layers: '<path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/>',
+    code: '<path d="m8 7-5 5 5 5m8-10 5 5-5 5M14 4l-4 16"/>',
+    search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/>',
+    sparkles: '<path d="m12 3 2.8 6.2L21 12l-6.2 2.8L12 21l-2.8-6.2L3 12l6.2-2.8L12 3Zm7 0v4m-2-2h4"/>',
+    settings: '<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="16" cy="17" r="3"/>',
+    help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4.1 1.9c-1 .7-1.6 1.1-1.6 2.6m0 3h.01"/>',
+    chevron: '<path d="m9 5 7 7-7 7"/>',
+    play: '<path d="m9 5 11 7-11 7V5Z" fill="currentColor" stroke="none"/>',
+    pause: '<path d="M8 5v14M16 5v14" stroke-width="3"/>',
+    restart: '<path d="M4 10a8 8 0 1 1 1.7 7.3M4 4v6h6"/>',
+    download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
+    upload: '<path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/>',
+    github: '<path d="M9 19c-4 1-4-2-6-2m12 4v-3.4c0-1 .1-1.5-.5-2.1 3.2-.4 6.5-1.6 6.5-7a5.4 5.4 0 0 0-1.5-3.8c.2-.8.2-1.9-.2-2.7 0 0-1.2-.4-3.8 1.5a13 13 0 0 0-7 0C5.4 1.6 4.2 2 4.2 2c-.4.8-.4 1.9-.2 2.7A5.4 5.4 0 0 0 2.5 8.5c0 5.4 3.3 6.6 6.5 7-.6.6-.6 1.3-.5 2.1V21"/>',
+    cube: '<path d="m12 3 9 5v8l-9 5-9-5V8l9-5Zm0 9 9-4m-9 4L3 8m9 4v9M7.5 5.5l9 5"/>',
+    expand: '<path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/>',
+    reset: '<path d="m3 10 9-7 9 7M6 8v12h12V8m-8 12v-7h4v7"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    arrow: '<path d="M4 12h16m-6-6 6 6-6 6"/>',
+    branch: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="6" r="2"/><path d="M6 7v10m12-9c0 6-12 3-12 8"/>',
+    shield: '<path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3Z"/><path d="m8 12 3 3 5-6"/>',
+    file: '<path d="M14 3H5v18h14V8l-5-5Zm0 0v5h5M8 13h8m-8 4h5"/>',
+    terminal: '<path d="m5 7 5 5-5 5m8 0h6"/>',
+    close: '<path d="m6 6 12 12M6 18 18 6"/>',
+  };
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.cube}</svg>`;
+}
