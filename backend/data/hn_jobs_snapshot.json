@@ -1,0 +1,14 @@
+{
+  "Python": {
+    "benchmark_skills": ["Docker", "Redis", "PostgreSQL", "FastAPI", "CI/CD Actions", "Pytest"],
+    "critical_threshold": ["CI/CD Actions", "Redis", "Docker"]
+  },
+  "Go": {
+    "benchmark_skills": ["gRPC", "Docker", "PostgreSQL", "Redis", "Kafka", "Unit Testing"],
+    "critical_threshold": ["gRPC", "Docker", "Redis"]
+  },
+  "JavaScript": {
+    "benchmark_skills": ["TypeScript", "Docker", "Jest", "Tailwind", "Next.js", "Redis"],
+    "critical_threshold": ["TypeScript", "Docker", "Jest"]
+  }
+}
