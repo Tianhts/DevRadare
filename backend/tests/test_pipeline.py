@@ -23,12 +23,15 @@ class StaticPipelineTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="devradar-test-")
         self.root = Path(self.temporary.name)
+        self.output_temporary = tempfile.TemporaryDirectory(prefix="devradar-output-")
+        self.output_root = Path(self.output_temporary.name)
         self.environ = patch.dict(os.environ, {"GEMINI_API_KEY": "", "GEMINI_MODEL": ""})
         self.environ.start()
 
     def tearDown(self):
         self.environ.stop()
         self.temporary.cleanup()
+        self.output_temporary.cleanup()
 
     def write(self, name, text):
         path = self.root / name
@@ -187,7 +190,7 @@ class StaticPipelineTests(unittest.TestCase):
         fixtures = Path(__file__).resolve().parents[2] / "public" / "demo"
         for path in fixtures.glob("*.jsonl"):
             events = [AgentEvent.model_validate_json(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-            self.assertEqual(len(events), 6)
+            self.assertEqual(len(events), 10)
             self.assertEqual(events[-1].status, "SUCCESS")
             self.assertEqual(len({event.run_id for event in events}), 1)
             for event in events:
@@ -197,12 +200,12 @@ class StaticPipelineTests(unittest.TestCase):
 
     def test_pipeline_writes_versioned_success_and_error_atomically(self):
         self.fixture()
-        destination = self.root / "output/events.jsonl"
+        destination = self.output_root / "events.jsonl"
         self.assertTrue(run_devradar("demo/example", destination, self.root))
         events = [AgentEvent.model_validate_json(line) for line in destination.read_text(encoding="utf-8").splitlines()]
-        self.assertEqual(len(events), 6)
+        self.assertEqual(len(events), 10)
         self.assertEqual(len({event.run_id for event in events}), 1)
-        self.assertEqual(len({event.event_id for event in events}), 6)
+        self.assertEqual(len({event.event_id for event in events}), 10)
         self.assertEqual(events[-1].status, "SUCCESS")
         self.assertFalse(run_devradar("demo/example", destination, self.root / "missing"))
         failed = [AgentEvent.model_validate_json(line) for line in destination.read_text(encoding="utf-8").splitlines()]

@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import time
 import tomllib
+from contextlib import contextmanager
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -16,7 +17,7 @@ import lizard
 
 from schema import RepoMetrics
 
-IGNORE_DIRS = {".git", "node_modules", "vendor", "dist", "build", "coverage", "target", ".venv", "venv", "__pycache__", ".idea", ".vscode", ".next", ".nuxt"}
+IGNORE_DIRS = {".git", "node_modules", "vendor", "dist", "build", "coverage", "target", ".venv", "venv", "__pycache__", ".idea", ".vscode", ".next", ".nuxt", ".qa", ".cache"}
 LANGUAGES = {".py": "Python", ".go": "Go", ".js": "JavaScript", ".jsx": "JavaScript", ".ts": "TypeScript", ".tsx": "TypeScript", ".rs": "Rust", ".java": "Java", ".c": "C", ".h": "C", ".cpp": "C++", ".cs": "C#"}
 MAX_FILE_BYTES = 500 * 1024
 MAX_SCAN_BYTES = 25 * 1024 * 1024
@@ -186,11 +187,11 @@ def _percentile90(values: list[int]) -> float:
     return round(ordered[lower] + (ordered[upper] - ordered[lower]) * (index - lower), 2)
 
 
-def _audit_path(repo_name: str, repo_path: Path) -> RepoMetrics:
+def _audit_path(repo_name: str, repo_path: Path, inventory: list[Path] | None = None, skipped_files: int = 0) -> RepoMetrics:
     root = repo_path.resolve(strict=True)
     if not root.is_dir():
         raise ValueError("Local analysis path must be a directory.")
-    files, skipped = _scan_files(root)
+    files, skipped = (inventory, skipped_files) if inventory is not None else _scan_files(root)
     sources = [path for path in files if path.suffix.lower() in LANGUAGES]
     languages = Counter()
     ccns, total_nloc = [], 0
@@ -212,20 +213,31 @@ def _audit_path(repo_name: str, repo_path: Path) -> RepoMetrics:
     return RepoMetrics(repo_name=repo_name, primary_language=languages.most_common(1)[0][0] if languages else "Unknown", total_files_analyzed=len(sources), total_functions=len(ccns), total_nloc=total_nloc, avg_ccn=round(sum(ccns) / len(ccns), 2) if ccns else 0, p90_ccn=_percentile90(ccns), max_ccn=max(ccns, default=0), high_complexity_funcs=sum(ccn > 15 for ccn in ccns), has_ci=bool(evidence.get("CI/CD")), has_tests=bool(evidence.get("Unit Testing")), conventional_commit_ratio=commits["conventional_ratio"], commits_sampled=commits["commit_count"], detected_dependencies=dependencies, detected_skills=sorted(evidence), evidence={key: sorted(set(value)) for key, value in evidence.items()}, skipped_files=skipped)
 
 
+@contextmanager
+def repository_checkout(repo_full_name: str, local_path: str | Path | None = None):
+    """Acquire exactly one bounded checkout shared by all pipeline stages."""
+    if not REPO_PATTERN.fullmatch(repo_full_name) or any(part in {".", ".."} for part in repo_full_name.split("/")):
+        raise ValueError("Repository must use owner/name format.")
+    if local_path is not None:
+        root = Path(local_path).resolve(strict=True)
+        if not root.is_dir():
+            raise ValueError("Local analysis path must be a directory.")
+        yield root
+        return
+    with tempfile.TemporaryDirectory(prefix="devradar-") as temporary:
+        clone_path = Path(temporary) / "repo"
+        run_git_clone(f"https://github.com/{repo_full_name}.git", str(clone_path))
+        yield clone_path
+
+
 def audit_repository(repo_full_name: str, github_token: str | None = None, local_path: str | Path | None = None) -> RepoMetrics:
     """Inspect public GitHub or an explicitly selected local checkout.
 
     GitHub API is unnecessary for this MVP, so tokens are never placed in Git URLs.
     github_token is retained for compatibility and is intentionally unused.
     """
-    if not REPO_PATTERN.fullmatch(repo_full_name) or any(part in {".", ".."} for part in repo_full_name.split("/")):
-        raise ValueError("Repository must use owner/name format.")
-    if local_path is not None:
-        return _audit_path(repo_full_name, Path(local_path))
-    with tempfile.TemporaryDirectory(prefix="devradar-") as temporary:
-        clone_path = Path(temporary) / "repo"
-        run_git_clone(f"https://github.com/{repo_full_name}.git", str(clone_path))
-        return _audit_path(repo_full_name, clone_path)
+    with repository_checkout(repo_full_name, local_path) as root:
+        return _audit_path(repo_full_name, root)
 
 
 def audit_repository_safe(repo_full_name: str) -> dict:
