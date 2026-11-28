@@ -290,6 +290,7 @@ const replay = new ReplayEngine({
       card.querySelector('.agent-status span').textContent = { WORKING: 'Bekerja', SUCCESS: 'Selesai', ERROR: 'Gagal' }[event.status];
     }
     desks[deskId]?.setStatus?.(event.status);
+    desks[deskId]?.updateDisplay?.({ status: event.status, payload: event.payload });
     if (desks[deskId]?.bubbleDiv) desks[deskId].bubbleDiv.textContent = event.bubble_text;
     if (!options.reconstruct && $('#follow-camera').checked && !reduceMotion) office?.focusDesk?.(deskId);
     text('#playback-stage', `${agent?.shortName || event.agent_id} · ${event.status === 'SUCCESS' ? 'Selesai' : event.status === 'ERROR' ? 'Gagal' : 'Bekerja'}`);

@@ -3,9 +3,8 @@ import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 /*
- * Lima spesialis IT di ruangan yang sama. Boneka duduk di belakang meja menghadap kamera,
- * layar dibuat dua sisi (terbaca dari depan dan dari belakang) supaya wajah dan isi layar
- * sama-sama terlihat saat ruangan diputar bebas.
+ * Lima spesialis IT dengan satu monitor fisik per meja. Layar menghadap pekerja;
+ * sisi belakang adalah casing tertutup, bukan duplikasi layar.
  */
 export const DESK_CONFIG = [
   { id: 1, agent_id: 'profiler', name: 'Profiler', role: 'Code profiling', x: -6, z: -3, color: '#4493f8', pale: '#b6d6ff', skin: '#f0c4a0', hair: '#2c1f1a', style: 'bun', pants: '#30363d', accessory: 'headset', hoodie: true },
@@ -65,53 +64,156 @@ function lineBetween(parent, start, end, radius, material) {
   return mesh;
 }
 
-function screenTexture(config) {
+function createMonitorDisplay(config) {
   const canvas = document.createElement('canvas');
-  canvas.width = 640;
-  canvas.height = 400;
+  canvas.width = 1280;
+  canvas.height = 800;
   const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#0d1117';
-  ctx.fillRect(0, 0, 640, 400);
-  ctx.fillStyle = '#161b22';
-  ctx.fillRect(0, 0, 640, 44);
-  ctx.fillStyle = config.color;
-  ctx.fillRect(0, 40, 190, 4);
-  ctx.fillStyle = '#e6edf3';
-  ctx.font = '600 16px sans-serif';
-  ctx.fillText(`${config.agent_id}.${config.agent_id === 'mission_architect' ? 'md' : 'py'}`, 18, 27);
-  ctx.fillStyle = '#6e7681';
-  ctx.font = '12px monospace';
-  ctx.fillText('ROLE PREVIEW', 508, 27);
-  if (config.agent_id === 'market_hunter') {
-    ctx.fillStyle = '#e6edf3';
-    ctx.font = '700 22px sans-serif';
-    ctx.fillText('SNAPSHOT / ILLUSTRATIVE', 36, 94);
-    const names = ['Docker', 'PostgreSQL', 'Redis', 'Testing'];
-    const widths = [400, 320, 250, 360];
-    const colors = ['#58a6ff', '#3fb950', '#d29922', '#bc8cff'];
-    names.forEach((name, i) => {
-      ctx.fillStyle = '#8b949e'; ctx.font = '17px sans-serif'; ctx.fillText(name, 36, 142 + i * 58);
-      ctx.fillStyle = '#21262d'; ctx.fillRect(36, 153 + i * 58, 540, 12);
-      ctx.fillStyle = colors[i]; ctx.fillRect(36, 153 + i * 58, widths[i], 12);
-    });
-  } else {
-    const linesByRole = {
-      profiler: ['def audit_repository(repo):', '    metrics = scan_sources(repo)', '    distribution = measure_ccn()', '    stack = read_manifests()', '', '    return {', '        "nloc": measured,', '        "ccn_p90": percentile,', '        "tests": evidence,', '    }'],
-      security_sentry: ['# Current tracked files only', 'def scan_patterns(files):', '    findings = detect_known_keys()', '    findings = redact(findings)', '', '    return {', '        "values": "[REDACTED]",', '        "history_scanned": False,', '        "scope": "current files",', '    }'],
-      gap_analyst: ['def choose_priority(state):', '    if state.security.findings:', '        return "security"', '', '    return rank_evidence(', '        metrics=state.metrics,', '        market=state.market,', '        rules=PRIORITY_RULES,', '    )', '# Findings, not a skill verdict'],
-      mission_architect: ['# MISSION_CHALLENGE.md', '', '## One evidence-led mission', '- Confirm scope and priority', '- Mark existing / new paths', '- Follow the implementation plan', '- Verify acceptance criteria', '', '# Output directory only', '# Never writes to target repo'],
-    };
-    const lines = linesByRole[config.agent_id] || [];
-    lines.forEach((line, i) => {
-      ctx.fillStyle = '#6e7681'; ctx.font = '16px monospace'; ctx.fillText(String(i + 1).padStart(2, ' '), 16, 80 + i * 29);
-      ctx.fillStyle = /^(\s*)(def|class|return)/.test(line) ? '#ff7b72' : line.startsWith('#') ? '#8b949e' : line.includes('"') ? '#a5d6ff' : '#c9d1d9';
-      ctx.fillText(line, 56, 80 + i * 29);
-    });
-  }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 8;
-  return texture;
+  const colors = { white: '#e6edf3', muted: '#8b9cb0', line: '#263446', panel: '#121e2b', bg: '#09111d' };
+  const titles = { profiler: 'Code profile', security_sentry: 'Secret review', market_hunter: 'Market signals', gap_analyst: 'Priority desk', mission_architect: 'Mission builder' };
+  const priorityNames = { security: 'SECURITY', tests: 'TESTING', complexity: 'COMPLEXITY', ci: 'CI WORKFLOW', stack: 'STACK REVIEW', maintenance: 'MAINTENANCE' };
+  const finite = (value) => Number.isFinite(value) ? new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 }).format(value) : '—';
+  const text = (value, x, y, size = 24, color = colors.white, weight = 400, width = 1100, mono = false) => {
+    ctx.font = `${weight} ${size}px ${mono ? 'monospace' : 'sans-serif'}`;
+    ctx.fillStyle = color;
+    let content = String(value);
+    while (ctx.measureText(content).width > width && content.length) content = content.slice(0, -1);
+    if (content !== String(value)) content = `${content.slice(0, -1)}…`;
+    ctx.fillText(content, x, y);
+  };
+  const rect = (x, y, width, height, color, radius = 14) => {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.roundRect(x, y, width, height, radius);
+    ctx.fill();
+  };
+  const rule = (x, y, width) => rect(x, y, width, 2, colors.line, 0);
+  const metric = (label, value, x, y, width = 230) => {
+    rect(x, y, width, 126, colors.panel, 12);
+    text(label.toUpperCase(), x + 20, y + 32, 17, colors.muted, 600, width - 40);
+    text(value, x + 20, y + 94, 44, config.color, 600, width - 40);
+  };
+  const wrap = (value, x, y, width, maxLines = 3, size = 24) => {
+    const words = String(value).split(/\s+/);
+    let line = '';
+    let row = 0;
+    ctx.font = `400 ${size}px sans-serif`;
+    for (let index = 0; index < words.length; index++) {
+      const word = words[index];
+      const candidate = line ? `${line} ${word}` : word;
+      if (line && ctx.measureText(candidate).width > width) {
+        text(line, x, y + row * (size + 12), size, colors.muted, 400, width);
+        row += 1;
+        if (row >= maxLines - 1) { line = words.slice(index).join(' '); break; }
+        line = word;
+      } else line = candidate;
+    }
+    if (row < maxLines) text(line, x, y + row * (size + 12), size, colors.muted, 400, width);
+  };
+
+  function draw({ status = 'IDLE', payload = {} } = {}) {
+    const hasData = status === 'SUCCESS' && Object.keys(payload).length > 0;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    rect(0, 0, 1280, 800, colors.bg, 0);
+    rect(0, 0, 1280, 62, '#152132', 0);
+    for (let i = 0; i < 3; i++) rect(22 + i * 22, 24, 10, 10, ['#f07d77', '#ddb967', '#76be8e'][i], 5);
+    text('DEVRADAR / ' + config.name.toUpperCase(), 115, 38, 20, colors.white, 600, 815);
+    const stateColor = status === 'ERROR' ? '#f85149' : status === 'SUCCESS' ? '#3fb950' : status === 'WORKING' ? config.color : colors.muted;
+    rect(1040, 17, 212, 29, '#263345', 7);
+    text({ IDLE: 'STANDBY', WORKING: 'WORKING', SUCCESS: 'COMPLETE', ERROR: 'ERROR' }[status] || 'STANDBY', 1056, 38, 16, stateColor, 600, 180);
+    rect(24, 95, 5, 47, config.color, 2);
+    text(titles[config.agent_id], 48, 134, 39, colors.white, 600, 1060);
+    text(hasData ? 'REPLAY EVIDENCE' : 'ROLE PREVIEW · WAITING FOR DATA', 48, 175, 17, colors.muted, 500);
+
+    if (config.agent_id === 'profiler') {
+      rect(40, 205, 708, 443, colors.panel);
+      text('AUDIT PSEUDOCODE', 64, 241, 21, '#a5d6ff', 500);
+      rule(64, 260, 660);
+      const lines = ['def profile(repository):', '    sources = read_files()', '    metrics = measure_ccn(sources)', '    stack = inspect_manifests()', '', '    return evidence(', '        metrics, stack,', '        tests, ci_config', '    )'];
+      lines.forEach((line, i) => {
+        text(String(i + 1).padStart(2, '0'), 66, 300 + i * 35, 18, '#52677e', 400, 35, true);
+        text(line, 113, 300 + i * 35, 23, line.trim().startsWith('def') || line.trim().startsWith('return') ? '#bd9bff' : '#b9d6ef', 400, 605, true);
+      });
+      metric('Mean CCN', hasData ? finite(payload.avg_ccn) : '—', 774, 205, 466);
+      metric('P90 complexity', hasData ? finite(payload.p90_ccn) : '—', 774, 349, 466);
+      metric('Source lines', hasData ? finite(payload.total_nloc ?? payload.nloc) : '—', 774, 493, 466);
+      text(hasData ? `${finite(payload.total_files_analyzed)} source files · ${finite(payload.total_functions)} functions` : 'Read-only inspection · no repository code execution', 48, 696, 23, colors.muted);
+    } else if (config.agent_id === 'security_sentry') {
+      const findings = hasData && Array.isArray(payload.findings) ? payload.findings : [];
+      metric('Indications', hasData ? finite(payload.total_findings ?? findings.length) : '—', 40, 205, 375);
+      metric('Files reviewed', hasData ? finite(payload.scanned_files) : '—', 435, 205, 375);
+      metric('History scan', hasData ? (payload.history_scanned ? 'REPORTED' : 'NOT RUN') : '—', 830, 205, 410);
+      rect(40, 355, 1200, 282, colors.panel);
+      text('TYPE', 68, 397, 18, colors.muted, 600);
+      text('PUBLIC VALUE', 826, 397, 18, colors.muted, 600);
+      rule(67, 415, 1143);
+      const typeNames = { github_token: 'GitHub token pattern', openai_token: 'OpenAI token pattern', aws_access_key_id: 'AWS key pattern', google_api_key: 'Google API key review', private_key: 'Private-key marker', credential_file: 'Sensitive file review' };
+      if (findings.length) findings.slice(0, 3).forEach((finding, i) => {
+        text(typeNames[finding.type] || 'Credential pattern review', 68, 459 + i * 61, 25, '#d2dce8', 400, 704);
+        rect(814, 432 + i * 61, 361, 37, '#22313e', 7);
+        text('[REDACTED]', 834, 459 + i * 61, 23, '#f0c779', 500, 325, true);
+      });
+      else text(hasData ? 'No known patterns found within the reported scope.' : 'Waiting for the current-file pattern scan.', 68, 478, 26, colors.muted);
+      text('Known patterns only · review context · never publish credential values', 48, 696, 22, colors.muted);
+    } else if (config.agent_id === 'market_hunter') {
+      const demand = hasData && Array.isArray(payload.skill_demand) ? payload.skill_demand.slice(0, 4) : [];
+      rect(40, 205, 1200, 449, colors.panel);
+      text(hasData ? `${finite(payload.sample_size)} SNAPSHOT ENTRIES` : 'DATED SNAPSHOT', 69, 247, 21, '#d7bc72', 600);
+      text(hasData ? payload.snapshot_date || 'Date not provided' : 'No market percentages before a snapshot is loaded', 694, 247, 18, colors.muted, 400, 510);
+      for (let i = 0; i < 4; i++) {
+        const row = demand[i];
+        const value = row ? Math.min(100, Math.max(0, Number(row.percentage) || 0)) : 0;
+        const y = 301 + i * 78;
+        text(row ? row.skill : ['Technology demand', 'Dependency evidence', 'Keyword matching', 'Snapshot context'][i], 69, y, 25, row ? colors.white : '#52677e');
+        text(row ? `${finite(value)}%` : '—', 1112, y, 23, config.color, 600, 90);
+        rect(69, y + 14, 1135, 13, '#263344', 6);
+        if (value > 0) rect(69, y + 14, 1135 * value / 100, 13, config.color, 6);
+      }
+      text(hasData && payload.snapshot_kind === 'illustrative' ? 'ILLUSTRATIVE SNAPSHOT · not a survey of the whole job market' : 'A snapshot match is context, not a developer skill verdict.', 48, 696, 22, colors.muted);
+    } else if (config.agent_id === 'gap_analyst') {
+      const priorities = [['security', 'Credential review'], ['tests', 'Testing evidence'], ['complexity', 'High complexity'], ['ci', 'CI configuration'], ['stack', 'Stack relevance']];
+      rect(40, 205, 490, 449, colors.panel);
+      text('EVIDENCE-LED ORDER', 67, 247, 19, colors.muted, 600);
+      priorities.forEach(([key, label], i) => {
+        const selected = hasData && payload.priority === key;
+        if (selected) rect(58, 270 + i * 67, 452, 54, '#31284d', 9);
+        text(String(i + 1).padStart(2, '0'), 77, 306 + i * 67, 18, selected ? config.color : colors.muted, 500, 35, true);
+        text(label, 128, 306 + i * 67, 22, selected ? '#e3d4ff' : '#8296ac', selected ? 600 : 400, 350);
+      });
+      text('SELECTED PRIORITY', 567, 245, 18, colors.muted, 600);
+      text(hasData ? priorityNames[payload.priority] || 'MAINTENANCE' : 'WAITING', 566, 302, 40, config.color, 600, 650);
+      rule(566, 330, 635);
+      wrap(hasData ? payload.actionable_mission || 'Review the evidence before choosing a change.' : 'Profiler, Sentry and Market Radar provide the evidence before this desk selects a mission.', 568, 382, 622, 5, 25);
+      text('Rules choose the priority · optional AI only phrases the mission', 48, 696, 22, colors.muted);
+    } else {
+      const steps = hasData && Array.isArray(payload.steps) ? payload.steps : [];
+      rect(40, 205, 1200, 449, colors.panel);
+      text('MISSION_CHALLENGE.md', 68, 249, 25, config.color, 600, 1050, true);
+      rule(68, 269, 1137);
+      if (steps.length) steps.slice(0, 3).forEach((step, i) => {
+        const y = 317 + i * 96;
+        rect(68, y - 25, 38, 38, '#19383f', 8);
+        text(String(i + 1).padStart(2, '0'), 75, y, 18, config.color, 600, 30, true);
+        text(step.title, 126, y, 25, colors.white, 500, 1040);
+        text({ existing: 'EXISTING FILE', create: 'PROPOSED FILE', not_applicable: 'MANUAL ACTION' }[step.path_status] || 'REVIEW', 126, y + 34, 17, colors.muted, 500);
+      });
+      else {
+        text('01  Verify priority and scope', 70, 330, 26, '#8296ac');
+        text('02  Map existing and proposed paths', 70, 422, 26, '#8296ac');
+        text('03  Define acceptance criteria', 70, 514, 26, '#8296ac');
+      }
+      text(hasData ? `${steps.length} steps · ${(payload.acceptance_criteria || []).length} acceptance criteria · output only` : 'Blueprint output stays separate from the inspected repository.', 48, 696, 23, colors.muted);
+    }
+    rule(24, 735, 1232);
+    text('DEVRADAR OFFICE', 39, 772, 16, '#52677e', 600);
+    text(status === 'ERROR' ? 'Stage failed · inspect the activity log' : hasData ? 'Values supplied by the current replay' : 'No audit result is claimed in preview mode', 613, 772, 17, colors.muted, 400, 625);
+    texture.needsUpdate = true;
+  }
+  draw();
+  return { texture, canvas, update: draw };
 }
 
 /* Boneka: kepala bulat besar, mata hitam mengilap, pipi merah muda, tangan bulat tanpa jari. */
@@ -296,32 +398,41 @@ export function buildDesks(scene) {
       box(group, [0.12, 0.06, 1.03], [x, 0.09, 0], dark, 0.02);
     }
 
-    // Keyboard dan mouse di sisi boneka
-    box(group, [0.62, 0.035, 0.21], [0.62, 1.13, -0.3], white, 0.016);
+    // Keyboard ikut mengarah ke monitor miring di sisi kiri pekerja.
+    const keyboard = new THREE.Group();
+    keyboard.position.set(0.28, 1.13, -0.29);
+    keyboard.rotation.y = -0.72;
+    group.add(keyboard);
+    box(keyboard, [0.62, 0.035, 0.21], [0, 0, 0], white, 0.016);
     const keys = mat('#b6c0ca');
-    for (let i = 0; i < 3; i += 1) box(group, [0.52, 0.008, 0.008], [0.62, 1.15, -0.36 + i * 0.055], keys, 0);
-    box(group, [0.09, 0.05, 0.13], [1.0, 1.13, -0.28], white, 0.025);
+    for (let i = 0; i < 3; i += 1) box(keyboard, [0.52, 0.008, 0.008], [0, 0.02, -0.06 + i * 0.055], keys, 0);
+    const mouse = box(group, [0.09, 0.05, 0.13], [0.75, 1.13, -0.15], white, 0.025);
+    mouse.rotation.y = -0.72;
 
-    // Dual display di monitor; teks ini adalah ilustrasi peran, bukan hasil audit.
+    // Satu layar depan; bagian belakang hanyalah casing dengan ventilasi.
     const screenGroup = new THREE.Group();
-    screenGroup.position.set(-0.45, 1.72, 0.05);
-    screenGroup.rotation.y = -0.18;
+    screenGroup.name = `workstation-monitor-${config.agent_id}`;
+    screenGroup.position.set(-0.66, 1.74, -0.08);
+    screenGroup.rotation.y = 1.90;
     group.add(screenGroup);
-    box(screenGroup, [1.27, 0.81, 0.07], [0, 0, 0], dark, 0.04);
-    const texture = screenTexture(config);
-    const face = new THREE.MeshBasicMaterial({ map: texture });
-    const front = new THREE.Mesh(new THREE.PlaneGeometry(1.16, 0.71), face);
-    front.position.z = 0.037;
-    const rear = new THREE.Mesh(new THREE.PlaneGeometry(1.16, 0.71), face);
-    rear.position.z = -0.037;
-    rear.rotation.y = Math.PI;
-    screenGroup.add(front, rear);
-    const scan = new THREE.Mesh(new THREE.PlaneGeometry(1.16, 0.035), new THREE.MeshBasicMaterial({ color: config.color, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false }));
-    scan.position.z = 0.04;
+    const rear = box(screenGroup, [1.62, 1.03, 0.09], [0, 0, 0], mat('#1d2631', { roughness: 0.46, metalness: 0.25 }), 0.04);
+    rear.name = `monitor-rear-${config.agent_id}`;
+    const display = createMonitorDisplay(config);
+    const face = new THREE.MeshBasicMaterial({ map: display.texture, side: THREE.FrontSide, toneMapped: false });
+    const front = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.927), face);
+    front.name = `monitor-display-${config.agent_id}`;
+    front.position.z = 0.052;
+    screenGroup.add(front);
+    for (let i = 0; i < 7; i++) box(screenGroup, [0.43, 0.013, 0.006], [0, 0.12 - i * 0.037, -0.048], mat('#0a1018'), 0.003);
+    box(screenGroup, [0.17, 0.018, 0.007], [0, -0.265, -0.05], accent, 0.003);
+    const stand = mat('#758391', { roughness: 0.38, metalness: 0.62 });
+    cylinder(screenGroup, 0.043, 0.058, 0.4, [0, -0.4, -0.1], stand);
+    box(screenGroup, [0.5, 0.04, 0.36], [0, -0.6, -0.085], dark, 0.035);
+    box(screenGroup, [0.16, 0.2, 0.035], [0, -0.2, -0.062], stand, 0.02);
+    const scan = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.018), new THREE.MeshBasicMaterial({ color: config.color, transparent: true, opacity: 0, side: THREE.FrontSide, depthWrite: false }));
+    scan.position.z = 0.055;
     screenGroup.add(scan);
-    box(group, [0.44, 0.035, 0.26], [-0.45, 1.11, 0.05], dark, 0.02);
-    box(group, [0.065, 0.26, 0.065], [-0.45, 1.23, 0.05], dark, 0.01);
-    const light = box(screenGroup, [0.05, 0.016, 0.012], [0.5, -0.36, 0.04], mat('#3fb950', { emissive: '#3fb950', emissiveIntensity: 0.6 }), 0.004);
+    const light = box(screenGroup, [0.035, 0.009, 0.008], [0.63, -0.49, 0.05], mat('#3fb950', { emissive: '#3fb950', emissiveIntensity: 0.6 }), 0.004);
 
     // Pernak-pernik
     const notebook = box(group, [0.34, 0.045, 0.43], [-1.0, 1.12, 0.4], accent, 0.02);
@@ -371,6 +482,8 @@ export function buildDesks(scene) {
 
     registry[config.id] = {
       group, bubbleDiv, agent_id: config.agent_id, targetX: config.x, targetZ: config.z, position: group.position,
+      monitor: screenGroup,
+      updateDisplay(event) { display.update(event); },
       setStatus(value) {
         status = value;
         badge.dataset.status = value;
@@ -378,6 +491,7 @@ export function buildDesks(scene) {
         dot.style.backgroundColor = value === 'ERROR' ? '#f85149' : value === 'SUCCESS' ? '#3fb950' : config.color;
         light.material.color.set(value === 'ERROR' ? '#f85149' : '#3fb950');
         light.material.emissive.set(value === 'ERROR' ? '#f85149' : '#3fb950');
+        if (value === 'IDLE') display.update();
       },
       update(elapsed) {
         if (seen !== status) { seen = status; since = elapsed; }
@@ -396,7 +510,7 @@ export function buildDesks(scene) {
         // Kepala: menoleh ke layar saat bekerja, ke kamera saat selesai, menggeleng saat gagal
         let yaw = -0.3 + Math.sin(t * 0.55 + config.id * 2) * 0.25;
         let nod = 0;
-        if (working) { yaw = -0.42 + Math.sin(t * 2) * 0.03; nod = Math.sin(t * 3.1) * 0.04; }
+        if (working) { yaw = -0.72 + Math.sin(t * 2) * 0.03; nod = Math.sin(t * 3.1) * 0.04; }
         if (done) yaw = 0.05;
         if (failed) { yaw = -0.1 + (calm ? 0 : Math.sin(age * 22) * 0.3 * Math.max(0, 1 - age / 1.4)); nod = 0.08; }
         approach(doll.head.rotation, 'y', yaw, 0.12);
@@ -425,7 +539,7 @@ export function buildDesks(scene) {
         ring.material.opacity = working ? 0.4 + Math.sin(t * 4) * 0.25 : done ? 0.5 : failed ? 0.55 : 0.14;
         ring.scale.setScalar(working ? 1 + Math.sin(t * 4) * 0.03 : 1);
         scan.material.opacity = working && !calm ? 0.45 : 0;
-        scan.position.y = ((elapsed * 0.5) % 1) * 0.71 - 0.355;
+        scan.position.y = ((elapsed * 0.5) % 1) * 0.89 - 0.445;
       },
     };
   });

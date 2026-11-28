@@ -439,16 +439,6 @@ h3 {
   color: var(--accent);
 }
 
-.topbar-avatar,
-.user-avatar {
-  background: var(--panel-2);
-  color: var(--text-2);
-}
-
-.user-avatar>span {
-  border-color: var(--panel);
-}
-
 .icon-button,
 .scene-button {
   color: var(--text-3);

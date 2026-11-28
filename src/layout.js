@@ -14,13 +14,12 @@ export const layout = `
   <div class="sidebar-bottom">
     <button class="nav-button" data-dialog="settings-dialog" aria-label="Pengaturan tampilan" title="Pengaturan">${icon('settings', 21)}</button>
     <button class="nav-button" data-dialog="flow-dialog" aria-label="Bantuan" title="Tentang workspace">${icon('help', 21)}</button>
-    <span class="user-avatar" aria-label="Workspace lokal">D<span></span></span>
   </div>
 </aside>
 <div class="workspace">
   <header class="topbar">
-    <div class="breadcrumb"><span class="brand-text">DevRadar<span class="brand-dot">.</span></span><span class="breadcrumb-slash">/</span><span>Workspace</span>${icon('chevron', 13)}<strong>Overview</strong></div>
-    <div class="topbar-actions"><span class="local-badge"><i></i>Local workspace</span><button class="icon-button help-button" data-dialog="flow-dialog" aria-label="Bantuan">${icon('help', 19)}</button><span class="topbar-avatar">D</span></div>
+    <div class="breadcrumb"><span class="brand-text">DevRadar<span class="brand-dot">.</span></span><span class="breadcrumb-slash">/</span><span>Office</span>${icon('chevron', 13)}<strong>Overview</strong></div>
+    <div class="topbar-actions"><span class="local-badge public-badge"><i></i>Akses publik · tanpa login</span><button class="icon-button help-button" data-dialog="flow-dialog" aria-label="Bantuan">${icon('help', 19)}</button></div>
   </header>
   <main>
     <section class="page-heading">
@@ -62,7 +61,7 @@ export const layout = `
         <div class="trust-note">${icon('shield', 17)}<p>Audit membaca kode secara statis.<br>Tanpa menjalankan kode repositori.</p></div>
       </aside>
     </div>
-    <footer class="page-footer"><span>DevRadar Office <span class="footer-separator">/</span> Built for your next move.</span><span><i></i>Replay lokal · tanpa API key di browser</span></footer>
+    <footer class="page-footer"><span>DevRadar Office <span class="footer-separator">/</span> Built for your next move.</span><span><i></i>Demo publik · tanpa login</span></footer>
   </main>
 </div>
 <div class="toast" id="toast" role="status" hidden></div>

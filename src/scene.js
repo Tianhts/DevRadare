@@ -505,7 +505,7 @@ export function createScene(container) {
     resetView() { moveCamera(VIEW, TARGET); },
     focusDesk(id) {
       const desk = DESK_CONFIG.find((item) => item.id === id);
-      if (desk) moveCamera(new THREE.Vector3(desk.x + 4.2, 3.9, desk.z + 6.4), new THREE.Vector3(desk.x + 0.4, 1.3, desk.z - 0.7));
+      if (desk) moveCamera(new THREE.Vector3(desk.x + 5.7, 3.9, desk.z + 3.4), new THREE.Vector3(desk.x + 0.1, 1.5, desk.z - 0.35));
     },
     dispose() {
       if (disposed) return;
