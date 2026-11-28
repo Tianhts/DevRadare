@@ -1,6 +1,6 @@
 # DevRadar Office
 
-Workspace 3D untuk memutar ulang audit repositori, pencocokan teknologi pada snapshot lowongan, dan satu misi pengembangan berbasis bukti. Frontend statis; backend Python dijalankan saat ingin menghasilkan replay baru.
+Kantor IT dengan lima pekerja: Profiler → Secret Sentry → Market Radar → Gap Analyst → Mission Architect. Backend mengumpulkan bukti statis dan menghasilkan blueprint perbaikan; frontend memutar ulang hasilnya di kantor 3D.
 
 ## Jalankan frontend
 
@@ -11,15 +11,16 @@ npm.cmd run dev
 
 Buka alamat lokal yang dicetak Vite. Pada PowerShell yang membatasi skrip, gunakan `npm.cmd`.
 
-- Tiga demo tersedia: Python API, TypeScript service, dan Go service.
+- Tiga demo dengan masing-masing 10 event tersedia: Python API (prioritas keamanan), TypeScript service (test), dan Go service (CI).
 - Seluruh demo adalah **data sintetis/ilustratif**, bukan audit terhadap proyek nyata atau statistik pasar kerja aktual.
 - Putar/jeda, ulangi, geser posisi event, dan ubah kecepatan replay.
 - Klik kartu meja untuk memfokuskan kamera. Geser kantor untuk orbit, scroll untuk zoom, tombol rumah untuk reset.
 - Tombol HD beralih antara otomatis, HD, dan hemat daya. Pengaturan menyediakan kamera mengikuti pipeline; perpindahan otomatis ini mati secara default.
-- Impor `events.jsonl` lokal tanpa mengunggahnya ke server. Laporan dapat diunduh sebagai JSON setelah Meja 3 selesai.
+- Impor `events.jsonl` lokal tanpa mengunggahnya ke server. Unduh laporan JSON atau `MISSION_CHALLENGE.md`; blueprint juga dapat disalin.
+- Replay versi tiga meja tetap dapat dibaca. Dua tahap yang belum direkam ditandai **Tidak direkam**, tanpa menciptakan temuan keamanan atau blueprint palsu.
 - Jika WebGL tidak tersedia, replay dan hasil analisis tetap berfungsi.
 
-Frontend memakai `src/main.js`. File Vue bawaan template belum digunakan oleh workspace ini.
+Frontend memakai `src/main.js`. `base.css` menyimpan layout dasar, `style.css` mempertahankan tema gelap/terang pengguna, dan `workspace.css` mengatur UI lima pekerja. File Vue bawaan template belum digunakan oleh workspace ini.
 
 ## Jalankan backend
 
@@ -33,19 +34,21 @@ if (-not (Test-Path -LiteralPath 'backend/.env')) { Copy-Item backend/.env.examp
 
 Jika `.env` sudah ada, pertahankan isinya. Template tidak memerlukan API key.
 
-Audit direktori yang sudah tersedia:
+Audit direktori yang sudah tersedia. **Output harus di luar direktori target**; contoh ini membaca `backend/` dan menulis ke `.qa/`:
 
 ```powershell
-.\backend\venv\Scripts\python.exe -B backend/pipeline.py --repo local/devradar --local-path . --output public/events.jsonl
+.\backend\venv\Scripts\python.exe -B backend/pipeline.py --repo local/devradar --local-path backend --output .qa/events.jsonl
 ```
 
-Audit repositori publik GitHub:
+Audit repositori publik milik sendiri atau yang Anda diizinkan memeriksa; ganti `YOUR_USERNAME/YOUR_REPO` dengan repo yang sesuai:
 
 ```powershell
-.\backend\venv\Scripts\python.exe -B backend/pipeline.py --repo psf/requests
+.\backend\venv\Scripts\python.exe -B backend/pipeline.py --repo YOUR_USERNAME/YOUR_REPO --confirm-ownership
 ```
 
-Pilih **Hasil pipeline lokal** di frontend, atau impor berkas hasilnya. Repo publik diambil melalui shallow clone HTTPS, sehingga implementasi ini tidak memerlukan PyGithub atau token GitHub. Repo privat belum didukung. `generate.py` sekarang menjadi pintasan CLI pipeline; tidak lagi menimpa source atau `.env`.
+Untuk contoh audit lokal, impor `.qa/events.jsonl` melalui **Impor replay**. Output remote secara default di `public/`, sehingga dapat dipilih melalui **Hasil pipeline lokal**. Repo publik diambil sekali melalui shallow clone HTTPS dan inventori yang sama dipakai Profiler/Sentry/Architect. Implementasi ini tidak memerlukan PyGithub atau token GitHub. Repo privat belum didukung. `generate.py` menjadi pintasan CLI pipeline; tidak menimpa source atau `.env`.
+
+Direktori output berisi `events.jsonl`, `analysis_state.json`, dan `MISSION_CHALLENGE.md`. Nama berkas event tidak boleh berbenturan dengan dua artefak lain. Repo target tidak ditulis, dependensinya tidak dipasang, dan PR tidak dibuat. Jika seluruh DevRadar dipilih sebagai target lokal, pilih output di direktori lain, bukan `public/` di dalam target.
 
 Gemini hanya aktif bila **keduanya** dikonfigurasi di `backend/.env`:
 
@@ -58,33 +61,55 @@ Pilih model yang tersedia pada akun Anda dan periksa [kuota aktif AI Studio](htt
 
 **Catatan repo saat audit:** `backend/.env` sudah terlacak oleh Git. Penambahan `.gitignore` tidak menghapus tracking yang sudah ada. Sebelum publikasi, keluarkan dari index dengan `git rm --cached -- backend/.env` agar file lokal tetap ada. Jika kredensial pernah dipublikasikan, rotasi kredensial tersebut. Sesi ini tidak mengubah `.env` atau index Git.
 
-LLM hanya menerima metrik agregat dan nama skill dari taksonomi; isi source, manifes, nama repo, path, serta pesan commit tidak dikirim. Kekuatan dan gap tetap berasal dari aturan. Jika SDK, koneksi, kuota, model, atau validasi output gagal, template menghasilkan misi. Cache misi disimpan lokal di `backend/.cache/missions/`.
+LLM hanya menerima metrik agregat, prioritas yang telah dipilih, dan nama skill dari taksonomi; isi source, manifes, nama repo, path, temuan credential, serta pesan commit tidak dikirim. Kekuatan, gap, prioritas, langkah blueprint, dan path berasal dari aturan. Prioritas keamanan selalu memakai template. Jika SDK, koneksi, kuota, model, atau validasi output gagal, template menghasilkan misi. Cache misi disimpan lokal di `backend/.cache/missions/`.
 
 ## Alur dan kontrak
 
 ```text
-Repo publik / direktori lokal
+Repo publik yang diizinkan / direktori lokal
   → Meja 1: Lizard + bukti test/CI/dependensi + pola commit
-  → Meja 2: pencocokan kata kunci pada snapshot lokal
-  → Meja 3: aturan → misi template / Gemini opsional
-  → public/events.jsonl
+  → Meja 2: Secret Sentry → temuan tersamarkan + hygiene + batas cakupan
+  → Meja 3: Market Radar → pencocokan kata kunci pada snapshot lokal
+  → Meja 4: Gap Analyst → prioritas deterministik / perumusan Gemini opsional
+  → Meja 5: Mission Architect → langkah + path + kriteria selesai
+  → events.jsonl + analysis_state.json + MISSION_CHALLENGE.md
   → ReplayEngine → callback → UI dan Three.js
 ```
 
 `ReplayEngine` tidak mengimpor Three.js, GSAP, atau DOM. Sumber event bisa diganti dengan adapter lain tanpa mengubah scene.
 
-Contoh satu baris event versi 1.0:
+Contoh satu baris event versi 2.0:
 
 ```json
-{"schema_version":"1.0","run_id":"run-unique","repo":"owner/name","event_id":"run-unique:1","ts":1795827600,"agent_id":"profiler","desk_id":1,"stage":"STATIC_AUDIT","status":"WORKING","duration_ms":2200,"bubble_text":"Memeriksa bukti statis...","payload":{}}
+{"schema_version":"2.0","run_id":"run-unique","repo":"owner/name","event_id":"run-unique:1","ts":1795827600,"agent_id":"profiler","desk_id":1,"stage":"STATIC_AUDIT","status":"WORKING","duration_ms":2200,"bubble_text":"Memeriksa bukti statis...","payload":{}}
 ```
 
 - Status: `WORKING`, `SUCCESS`, `ERROR`.
-- Meja/stage: `1/STATIC_AUDIT`, `2/MARKET_MATCH`, `3/SYNTHESIS`.
+- Identitas memakai `agent_id`; `desk_id` hanya posisi presentasi. `src/agents.js` menjadi registry frontend.
+- Stage: `STATIC_AUDIT`, `SECURITY_SCAN`, `MARKET_MATCH`, `SYNTHESIS`, `MISSION_BLUEPRINT`.
+- Event v1 dipetakan berdasarkan identitas: Profiler → meja 1, Market → meja 3, Gap Analyst → meja 4. Versi sumber dan posisi lama tetap disimpan sebagai metadata migrasi.
 - `run_id` dan `repo` konsisten dalam satu replay; `event_id` unik.
 - `duration_ms` mengatur durasi presentasi replay, bukan selisih timestamp. Frontend membatasinya ke 600–8.000 ms per event. `audit_duration_ms` pada payload menyimpan waktu audit sesungguhnya.
 - Backend memvalidasi event dengan Pydantic lalu mengganti output secara atomik. Error menghasilkan event `ERROR` dengan informasi aman untuk ditampilkan.
 - UI mengisi teks hasil melalui `textContent`, bukan menyisipkan payload sebagai HTML.
+
+State `2.0` membawa `metrics`, `stack`, `security`, `market`, `synthesis`, dan `mission`. Model dibekukan, koleksi tahap memakai tuple/mapping immutable, dan tahap berikutnya membuat state baru. Eksekusi berurutan; persoalan utama yang diselesaikan adalah konsistensi kontrak, bukan race condition paralel.
+
+Prioritas: **temuan keamanan → bukti test belum ada → fungsi CCN tinggi → konfigurasi CI belum ada → evaluasi teknologi → pemeliharaan**. Ketidakcocokan snapshot tidak menjadi kewajiban memasang Redis/Docker.
+
+## Secret Sentry dan Mission Architect
+
+Sentry memeriksa current files dalam batas inspeksi. Pada repo Git, hanya file yang terlacak di index ikut diperiksa; `.env` lokal yang untracked tidak dipindai. Pada folder tanpa Git, scope `local_files_tracking_unavailable` ditampilkan eksplisit. Git history tidak dipindai.
+
+Pola yang dikenal mencakup token GitHub/OpenAI, AWS access key ID, Google API key, dan marker private key. Nama file konfigurasi/private key juga menjadi indikasi untuk ditinjau, bukan bukti credential aktif. `.gitignore` hanya diperiksa keberadaannya; lisensi hanya diidentifikasi dari teks, tanpa validasi legal atau kepemilikan.
+
+Temuan publik hanya berisi tipe, path, nomor baris, severity, dan marker tetap **`[REDACTED]`**. Tidak ada nilai, cuplikan source, prefix, suffix, atau fingerprint credential. Semua string output, termasuk path/dependensi, disanitasi terhadap pola yang dikenal. Impor replay dengan pola credential mentah yang dikenal ditolak sebelum callback UI. Pemindai pola tetap memiliki false positive/negative; tidak ada klaim waktu scan universal atau jaminan repo aman.
+
+Detail dibatasi 200 temuan dengan `total_findings` dan peringatan `findings_truncated`; UI menampilkan maksimum delapan detail dan total temuan. Temuan tervalidasi terpapar perlu dicabut/dirotasi di penyedia; menghapus file saja tidak membatalkan credential. Lihat [penjelasan remediasi GitHub](https://docs.github.com/en/code-security/concepts/secret-security/secret-scanning). Untuk riwayat, gunakan alat seperti [Gitleaks](https://github.com/gitleaks/gitleaks) secara lokal; alat tersebut belum diintegrasikan ke pipeline.
+
+API key Firebase Web dapat berupa identitas proyek yang memang publik ketika dibatasi dengan tepat. Jangan menyamakan semua pola Google API key dengan secret bocor: periksa pembatasan API, Security Rules, dan jenis credential. [Dokumentasi Firebase](https://firebase.google.com/docs/projects/api-keys).
+
+Architect menghasilkan panduan Markdown deterministik, bukan menerapkan patch. Setiap langkah memiliki `path_status`: `existing` (bukti inventori), `create` (usulan file baru), atau `not_applicable` (tindakan manual, `path: null`). Path absolut/traversal ditolak. File di luar cakupan tidak boleh diklaim baru hanya karena tidak ada di inventori. Artefak memuat `run_id`; jika run gagal sebelum Architect selesai, UI tidak menawarkan blueprint lama. Artefak lama di disk tetap mempunyai identitas run lama dan tidak dihapus otomatis.
 
 ## Apa yang benar-benar diukur
 
@@ -139,10 +164,11 @@ Jumlah sampel harus sesuai jumlah entri. Setiap entri `curated` wajib memiliki U
 | Blender + GLB/glTF | Opsional untuk furnitur/karakter yang lebih realistis; scene saat ini dibuat dari geometri lokal |
 | [Kenney Furniture Kit](https://kenney.nl/assets/furniture-kit) | Opsional; aset 3D berlisensi CC0, belum digunakan oleh scene ini |
 | `google-genai` + akun AI Studio | Opsional; bukan syarat menjalankan demo/pipeline |
+| Gitleaks / pemindai history yang teruji | Opsional untuk memeriksa riwayat; belum dijalankan Sentry MVP |
 | Redis, database, WebSocket, VPS | Belum diperlukan untuk replay statis MVP |
 | Akses repo privat/API metadata GitHub | Fitur berikutnya jika dibutuhkan; jangan menaruh token di browser |
 
-Peningkatan visual saat ini mencakup tone mapping ACES, output sRGB, antialiasing, DPR dibatasi, shadow lembut, jendela, papan misi, server rack, tekstur monitor lokal, kursi, robot, tanaman, dan detail meja. Kualitas HD membatasi DPR hingga 2 dengan shadow map 2048; otomatis menggunakan shadow map 1024; mode hemat daya menggunakan DPR 1 dan menonaktifkan shadow. Lihat [dokumentasi renderer Three.js](https://threejs.org/docs/pages/WebGLRenderer) untuk pengaturan render.
+Peningkatan visual mempertahankan kantor luas serta tema pengguna: lima karakter pekerja IT dengan headset/hoodie/kacamata, layar khusus tiap peran, lounge, server rack, papan alur, lighting tema gelap/terang, tone mapping ACES, output sRGB, antialiasing, dan DPR dibatasi. HD membatasi DPR hingga 2 dengan shadow map 2048; otomatis memakai shadow map 1024; hemat daya memakai DPR 1 dan mematikan shadow. Lihat [dokumentasi renderer Three.js](https://threejs.org/docs/pages/WebGLRenderer).
 
 ## Verifikasi dan build
 
@@ -152,6 +178,6 @@ npm.cmd run build
 .\backend\venv\Scripts\python.exe -B -m unittest discover -s backend/tests -v
 ```
 
-Tes mencakup validasi JSONL, timer replay/pause/speed/seek, pergantian sumber, fixtures, perhitungan metrik, taksonomi, batas inspeksi, error pipeline, fallback, dan privasi input LLM. Pemeriksaan browser dilakukan pada desktop, tablet, dan ponsel memakai WebGL headless; ini tidak menggantikan benchmark GPU perangkat nyata.
+Tes mencakup migrasi kontrak v1/v2, timer replay/pause/speed/seek, fixtures, metrik, taksonomi, batas inspeksi, penanganan proses clone, redaksi credential pada event/state/Markdown/stdout, scope tracked/untracked, state immutable, prioritas keamanan, status path blueprint, kegagalan output, serta fallback dan privasi input LLM. Pemeriksaan browser mencakup lima pekerja, kedua tema, impor hasil backend, unduh blueprint/laporan, dan layout 1440/1024/768/390/360 px. Headless WebGL tidak menggantikan benchmark GPU perangkat nyata; API Gemini dan clone jaringan tidak dipanggil saat verifikasi.
 
 Output frontend ada di `dist/`, dengan path relatif agar dapat disajikan dari subpath GitHub Pages. [GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages) menyajikan situs statis; backend Python tetap dijalankan terpisah. Tidak ada publikasi otomatis dari sesi ini.
