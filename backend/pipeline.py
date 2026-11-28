@@ -11,7 +11,7 @@ from schema import AgentEvent
 
 load_dotenv()
 
-OUTPUT_FILE = Path(__file__).parent.parent / "frontend" / "events.jsonl"
+OUTPUT_FILE = Path(__file__).parent.parent / "public" / "events.jsonl"
 OUTPUT_FILE.parent.mkdir(exist_ok=True)
 
 def emit(agent_id: str, desk_id: int, stage: str, status: str, bubble_text: str, payload: dict):
