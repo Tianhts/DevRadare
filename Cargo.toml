@@ -1,0 +1,6 @@
+[workspace]
+members = [
+    "crates/gitguild-core",
+    "crates/gitguild-cli",
+]
+resolver = "2"
